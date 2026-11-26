@@ -2122,6 +2122,9 @@ static void draw_layer(Splat_Layer *layer, const Splat_Target *t, const vs_splat
     sg_end_pass();
 }
 
+static Splat_EffectDraw effect_draw;
+void splat_set_effect_draw(Splat_EffectDraw draw) { effect_draw=draw; }
+
 static void draw_splats(const Splat_Target *t, const Splat_Detail *detail, const Splat_View *v) {
     const bool casting=(t==&shadow_map);
     // The CPU reference exposes raw samples. The post-processed world needs only the native layer.
@@ -2174,6 +2177,7 @@ static void draw_splats(const Splat_Target *t, const Splat_Detail *detail, const
         .label = "splat-pass",
     });
     artmesh_draw(&p.view, p.cam, p.dep, p.zr, backdrop);
+    if (effect_draw && !casting) effect_draw(v,p.cam,p.dep,p.zr);
     if (S.count) {
         fp.mode = (Splat_Vec4){{v->static_cut ? 1.0f : 0.0f, 0, v->soft, 0}};
         sg_apply_pipeline(S.splat_pip);

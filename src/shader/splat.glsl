@@ -56,14 +56,19 @@ void lamp_shade(vec3 pos, mat3 shape, vec3 normal) {
     for(int i=0;i<int(span.y);i++){
         int index=int(span.x)+i;
         vec4 lamp=texelFetch(sampler2D(lamp_cells,lamp_smp),ivec2(index%width,index/width),0);
-        vec3 delta=vec3(lamp.x,lampFrame.w,lamp.y)-pos;
+        vec4 profile=vec4(lamp.w,lampFrame.w,.025,1.0);
+        if(lamp.w<0.0){
+            int p=int(-lamp.w);
+            profile=texelFetch(sampler2D(lamp_cells,lamp_smp),ivec2(p%width,p/width),0);
+        }
+        vec3 delta=vec3(lamp.x,profile.y,lamp.y)-pos;
         float distanceToLight=length(delta);
         float atten=max(0.0,1.0-distanceToLight/lamp.z);
         float direct=max(0.0,dot(n,delta/max(.001,distanceToLight)));
-        int rgb=int(lamp.w);
+        int rgb=int(profile.x);
         vec3 color=vec3(rgb>>16,(rgb>>8)&255,rgb&255)/255.0;
         float phase=lampFrame.z+dot(floor(lamp.xy),vec2(1.7,2.1));
-        float flicker=1.0+.025*sin(5.0*phase);
+        float flicker=profile.w*(1.0+profile.z*sin(5.0*phase));
         energy+=color*atten*atten*(.15+1.40*direct)*flicker;
     }
     if(max(energy.r,max(energy.g,energy.b))<.009) return;
@@ -801,11 +806,16 @@ vec3 fragmentLamps(vec3 world,vec3 normal){
     for(int i=0;i<int(span.y);i++){
         int id=int(span.x)+i;
         vec4 lamp=texelFetch(sampler2D(u_lamps,u_smp),ivec2(id%width,id/width),0);
-        vec3 delta=vec3(lamp.x,weather.w,lamp.y)-world;
+        vec4 profile=vec4(lamp.w,weather.w,.025,1.0);
+        if(lamp.w<0.0){
+            int p=int(-lamp.w);
+            profile=texelFetch(sampler2D(u_lamps,u_smp),ivec2(p%width,p/width),0);
+        }
+        vec3 delta=vec3(lamp.x,profile.y,lamp.y)-world;
         float dist=length(delta);
         float fade=max(0.0,1.0-dist/lamp.z);
-        float flicker=1.0+.025*sin(5.0*(weather.z+dot(floor(lamp.xy),vec2(1.7,2.1))));
-        int rgb=int(lamp.w);
+        float flicker=profile.w*(1.0+profile.z*sin(5.0*(weather.z+dot(floor(lamp.xy),vec2(1.7,2.1)))));
+        int rgb=int(profile.x);
         vec3 lampColor=vec3(rgb>>16,(rgb>>8)&255,rgb&255)/255.0;
         energy+=lampColor*fade*fade*(.20+1.15*max(dot(normal,delta/max(.01,dist)),0.0))*flicker;
     }

@@ -167,8 +167,14 @@ void splat_snow_texture(const uint8_t *depth, int width, int height);
 void splat_init(void);
 void splat_upload(const Splat_Cloud *c, const float view[16]);
 void splat_set_palette(const uint32_t *pal, int n);
+// RGBA atlas: rectangle, per-cell (start,count), then (x,z,range,color).
+// A nonnegative color is packed RGB. A negative color points to a texel
+// (packed RGB, emitter height, flicker amplitude, gain) at index -color.
 void splat_set_lights(const float *data, int side);
 void splat_set_view(const Splat_View *v);
+// Optional depth-tested geometry contributed by the host in each colour pass.
+typedef void (*Splat_EffectDraw)(const Splat_View *view, Splat_Vec4 cam, Splat_Vec4 dep, Splat_Vec4 zr);
+void splat_set_effect_draw(Splat_EffectDraw draw);
 void splat_render_offscreen(void);
 void splat_composite(Splat_Show show);
 Splat_Stats splat_stats(void);
