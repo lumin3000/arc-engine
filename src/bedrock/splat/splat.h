@@ -61,10 +61,10 @@ typedef struct Splat_View {
     int scale;          // composite scale in physical px per art px; 0 = largest integer fit
     bool footprint;     // integrate translucent opacity at four quarter-pixel offsets
     float soft_min_sigma, soft_max_sigma; // projected short-axis sigma in art pixels, 0 = unbounded
-    // Live sun only. Ambient occlusion against the column grid of splat_occlusion_grid (Ink Studio sculpt light):
-    // three probes ao_radius apart along the normal, darkened by ao_strength; 0 = off. wobble shifts the light
-    // level by a smooth world noise of that amplitude and wobble_frequency (cycles per world unit).
-    float ao_radius, ao_strength, wobble, wobble_frequency;
+    // Live sun only, against the column grid of splat_occlusion_grid; 0 = off. A dark line foot_line_px art pixels
+    // wide where low ground meets a taller column, and the edge between a column's top and its sides moved by up
+    // to edge_jitter_px art pixels. Both vary along the edge with a world-anchored noise, like a hand-drawn line.
+    float foot_line_px, edge_jitter_px;
     bool soft;          // use Gaussian opacity for solid points (Ink soft option)
     int static_cut;     // 1 = draw the static cloud with the opaque cut too (diagnostics)
     int lod_force;      // chunk worlds: -1 = pick the level from the art-pixel size, else that level
@@ -167,7 +167,7 @@ void splat_configure_post(Splat_Post settings);
 bool splat_post_enabled(void);
 void splat_enable_sun(const uint8_t ramp_indices[64][3]);
 void splat_snow_texture(const uint8_t *depth, int width, int height);
-// Solid columns for ambient occlusion: cell (x, z) spans [x, x+1] x [z, z+1] and is solid below heights[z*width+x].
+// Solid columns for the edge lines: cell (x, z) spans [x, x+1] x [z, z+1] and is solid below heights[z*width+x].
 void splat_occlusion_grid(const float *heights, int width, int height);
 void splat_init(void);
 void splat_upload(const Splat_Cloud *c, const float view[16]);
