@@ -85,7 +85,7 @@ void project_surface(vec3 world, out float normalizedDepth) {
 @block splat_project
 // Projects one splat (world position, density, covariance, packed colour) into the target and
 // fills the flat outputs. Uniforms: view, cam, dep, zr (declared by the including stage).
-void splat_project(int corner, vec3 pos, float al, float c00, float c01, float c02, float c11, float c12, float c22, float pk, vec3 groundUp) {
+void splat_project(int corner, vec3 pos, float al, float c00, float c01, float c02, float c11, float c12, float c22, float pk, vec3 planeNormal, bool planar) {
     bool ground = al == -5.0;  // SPLAT_GROUND_DAB
     if (ground) al = 4.0;
     v_lit=0.0;
@@ -112,7 +112,7 @@ void splat_project(int corner, vec3 pos, float al, float c00, float c01, float c
     // (pw < -4.5), and a solid splat (al >= 1) wherever al * exp(pw) <= 0.38, where its
     // smoothstep is 0. Solid splats are most of a world and end well inside 3 sigma (2.17 at
     // density 4), so their quads are that much smaller and the fill with them.
-    float k = al >= 1.0 ? min(3.0, sqrt(2.0 * log(al / 0.38))) : 3.0;
+    float k = al >= 1.0 && splatOptions.x == 0.0 ? min(3.0, sqrt(2.0 * log(al / 0.38))) : 3.0;
     vec2 ext = vec2(min(k * sqrt(A), 2048.0), min(k * sqrt(C), 2048.0));
     vec2 rel = focal * vec2(dot(xa, pos), dot(ya, pos));
     // the quad is a little larger than that so its edge never decides a fragment: the cuts in
@@ -121,8 +121,8 @@ void splat_project(int corner, vec3 pos, float al, float c00, float c01, float c
     vec2 ndc = corner_px / cam.zw * 2.0 - 1.0;
     // The Gaussian still has its elliptical footprint, but each corner lies on the
     // ground plane. Both the camera and sun pass interpolate the same surface depth.
-    if (ground) {
-        vec3 n = mat3(view) * groundUp;
+    if (ground || planar) {
+        vec3 n = mat3(view) * planeNormal;
         vec2 eyeOffset = sgn * (ext * 1.02 + 0.5) / focal;
         if (abs(n.z) > 0.0001) pz -= dot(n.xy, eyeOffset) / n.z;
     }
@@ -159,6 +159,7 @@ layout(binding=0) uniform vs_splat_params {
     vec4 dep;       // x = eye distance, y = depth radius, z = focal px, w = near
     vec4 zr;        // x = hardware depth near (view distance), y = 1 / depth range, w = how much nearer these
                     // splats are tested and written than they are (share of the depth range)
+    vec4 splatOptions; // x: use Gaussian opacity for solid points
     vec4 lampOrigin;
     vec4 lampFrame; // map width, height, animation seconds, flame height
 };
@@ -168,7 +169,7 @@ in vec4 a_pos;   // x y z density
 in vec4 a_cov0;  // c00 c01 c02 packed rgb
 in vec4 a_cov1;  // c11 c12 c22 kind
 
-#ifdef ART_POST
+#if defined(ART_POST) || defined(SOFT_LAYER)
 in vec4 a_material;
 #endif
 // Everything the fragment stage needs is constant per splat (flat): the fragment's offset from
@@ -195,9 +196,15 @@ void main() {
         pos.x+=flame*.035*sin(phase*5.0);
         pos.y+=flame*.045*sin(phase*7.0);
     }
+    bool planar = false;
+    vec3 planeNormal = vec3(0,1,0);
+#ifdef SOFT_LAYER
+    planar = a_material.w > 0.0;
+    if (planar) planeNormal = unpack_normal(a_material.w);
+#endif
     if (is_flat_patch(a_pos.w))
         project_patch(gl_VertexIndex, pos, sqrt(vec3(a_cov0.x, a_cov1.x, a_cov1.z)), mat3(1.0), a_cov0.w);
-    else splat_project(gl_VertexIndex, pos, a_pos.w, a_cov0.x, a_cov0.y, a_cov0.z, a_cov1.x, a_cov1.y, a_cov1.z, a_cov0.w, vec3(0, 1, 0));
+    else splat_project(gl_VertexIndex, pos, a_pos.w, a_cov0.x, a_cov0.y, a_cov0.z, a_cov1.x, a_cov1.y, a_cov1.z, a_cov0.w, planeNormal, planar);
     if(flame==0.0 && lampFrame.x>0.0) {
         mat3 shape=mat3(a_cov0.xyz,vec3(a_cov0.y,a_cov1.xy),vec3(a_cov0.z,a_cov1.yz));
         lamp_shade(pos,shape,vec3(0));
@@ -224,6 +231,7 @@ layout(binding=0) uniform vs_splat_params {
     vec4 cam;
     vec4 dep;
     vec4 zr;        // z = bone texture row of this instance
+    vec4 splatOptions; // x: use Gaussian opacity for solid points
     vec4 lampOrigin;
     vec4 lampFrame;
 };
@@ -275,7 +283,7 @@ void main() {
     mat3 Sp = R * S * transpose(R);
     if (is_flat_patch(a_pos.w))
         project_patch(gl_VertexIndex, x, sqrt(vec3(a_cov0.x, a_cov1.x, a_cov1.z)), R, a_cov0.w);
-    else splat_project(gl_VertexIndex, x, a_pos.w, Sp[0][0], Sp[0][1], Sp[0][2], Sp[1][1], Sp[1][2], Sp[2][2], a_cov0.w, R[1]);
+    else splat_project(gl_VertexIndex, x, a_pos.w, Sp[0][0], Sp[0][1], Sp[0][2], Sp[1][1], Sp[1][2], Sp[2][2], a_cov0.w, R[1], false);
     if(lampFrame.x>0.0) {
         vec3 n=a_bone.w>0.0 ? normalize(R*unpack_normal(a_bone.w)) : vec3(0);
         lamp_shade(x,Sp,n);
@@ -334,7 +342,7 @@ void main() {
     float gg = al * exp(pw);
     float a = min(0.99, gg);
     bool solid = al >= 1.0;
-    if (solid) a = 0.99 * smoothstep(0.38, 0.62, gg);
+    if (solid && mode.z == 0.0) a = 0.99 * smoothstep(0.38, 0.62, gg);
     if (a < 0.004) discard;
     // Adjacent ground footprints overlap on the same plane. A translucent rim
     // can otherwise write depth before the neighbour fills in the background.
@@ -378,8 +386,17 @@ void main() {
 #define ART_POST 1
 @include_block body_splat
 @end
-@program layer vs_splat fs_layer
-@program layer_post vs_splat_post fs_layer_post
+@vs vs_layer
+#define SOFT_LAYER 1
+@include_block vertex_splat
+@end
+@vs vs_layer_post
+#define SOFT_LAYER 1
+#define ART_POST 1
+@include_block vertex_splat
+@end
+@program layer vs_layer fs_layer
+@program layer_post vs_layer_post fs_layer_post
 
 @program splat vs_splat fs_splat
 @program splat_post vs_splat_post fs_splat_post

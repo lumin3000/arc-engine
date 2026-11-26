@@ -2040,6 +2040,7 @@ static void layer_resources(Splat_Layer *layer, const Splat_Target *t) {
     if (!S.layer_pip.id) {
         sg_pipeline_desc d = S.layer_desc;
         d.shader = sg_make_shader(post_enabled ? layer_post_shader_desc(sg_query_backend()) : layer_shader_desc(sg_query_backend()));
+        d.layout.attrs[ATTR_layer_a_material] = (sg_vertex_attr_state){.format=SG_VERTEXFORMAT_FLOAT4,.offset=48};
         d.label = "translucent-splats";
         d.depth.write_enabled = false;
         d.color_count = post_enabled ? 2 : 1;
@@ -2101,6 +2102,7 @@ static void draw_splats(const Splat_Target *t, const Splat_Detail *detail, const
     if (layer) layer->drawn = 0;
     S.range_count = 0;
     vs_splat_params_t p;
+    p.splatOptions = (Splat_Vec4){{v->soft, 0, 0, 0}};
     p.lampOrigin = (Splat_Vec4){{(float)S.lamp_x, (float)S.lamp_z, 0, 0}};
     p.lampFrame=(Splat_Vec4){{live_sun?0.0f:(float)S.lamp_w,(float)S.lamp_h,v->lamp_seconds,v->lamp_height}};
     memcpy(p.view.v, v->view, sizeof(p.view.v));
@@ -2143,7 +2145,7 @@ static void draw_splats(const Splat_Target *t, const Splat_Detail *detail, const
     });
     artmesh_draw(&p.view, p.cam, p.dep, p.zr, backdrop);
     if (S.count) {
-        fp.mode = (Splat_Vec4){{v->static_cut ? 1.0f : 0.0f, 0, 0, 0}};
+        fp.mode = (Splat_Vec4){{v->static_cut ? 1.0f : 0.0f, 0, v->soft, 0}};
         sg_apply_pipeline(S.splat_pip);
         sg_apply_uniforms(UB_vs_splat_params, &SG_RANGE(p));
         sg_apply_uniforms(UB_fs_splat_params, &SG_RANGE(fp));
@@ -2191,7 +2193,7 @@ static void draw_splats(const Splat_Target *t, const Splat_Detail *detail, const
         }
     }
     if (S.inst_n) {
-        fp.mode = (Splat_Vec4){{1, 0, 0, 0}};
+        fp.mode = (Splat_Vec4){{1, 0, v->soft, 0}};
         sg_apply_pipeline(S.skin_pip);
         int sk = 0;
         uint64_t sks = 0;
@@ -2228,7 +2230,7 @@ static void draw_splats(const Splat_Target *t, const Splat_Detail *detail, const
             sks += m->count;
             p.zr.v[2] = (float)i;
             p.zr.v[3] = m->lead * p.zr.v[1];
-            fp.mode = (Splat_Vec4){{0, detail && i != detail->instance ? 0.0f : (float)m->own, 0, 0}};
+            fp.mode = (Splat_Vec4){{0, detail && i != detail->instance ? 0.0f : (float)m->own, v->soft, 0}};
             if (detail && i != detail->instance) fp.tint = backdrop;
             else memcpy(fp.tint.v, S.inst_tint[i], sizeof(S.inst_tint[0]));
             sg_apply_bindings(&(sg_bindings){
