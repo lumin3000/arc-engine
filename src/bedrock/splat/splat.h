@@ -77,6 +77,9 @@ typedef enum {
     // diagnostics: the art grid's hardware depth, grey by distance from the eye (near is light)
     // with a dark contour every half world unit; dark red where nothing was drawn
     SPLAT_SHOW_DEPTH = 4,
+    SPLAT_SHOW_NORMALIZED_DEPTH,
+    SPLAT_SHOW_GEOMETRY,
+    SPLAT_SHOW_MATERIAL,
 } Splat_Show;
 
 typedef struct Splat_Stats {

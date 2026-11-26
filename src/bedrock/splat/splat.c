@@ -2298,15 +2298,21 @@ void splat_composite(Splat_Show show) {
         bp.occ_info = (Splat_Vec4){{(float)S.occ_n, (float)S.art_h, sg_query_features().origin_top_left ? 1.0f : 0.0f, (float)S.samples.h}};
     }
     sg_apply_viewport(S.view.offset_px[0], S.view.offset_px[1], tw * k, th * k, true);
-    if (show == SPLAT_SHOW_DEPTH) {
+    if (show >= SPLAT_SHOW_DEPTH && show <= SPLAT_SHOW_MATERIAL) {
+        if (show >= SPLAT_SHOW_GEOMETRY && !post_enabled)
+            SPLAT_FATAL("[splat] surface diagnostics require post-processing\n");
+        sg_view source = S.native.zbuf_tex;
+        if (show == SPLAT_SHOW_NORMALIZED_DEPTH) source = S.native.depth_tex;
+        if (show == SPLAT_SHOW_GEOMETRY) source = S.native.normal_tex;
+        if (show == SPLAT_SHOW_MATERIAL) source = S.native.surface_tex;
         const Splat_View *v = &S.view;
         const float zrad = S.scene_radius > v->radius ? S.scene_radius : v->radius;
         fs_depth_view_params_t dv = {
             .range = {{v->eye_dist - zrad - 1.0f, 1.0f / (2.0f * zrad + 2.0f), v->eye_dist, 4.0f * v->ortho_half_h}},
-            .bands = {{0.5f, 0, 0, 0}},
+            .bands = {{0.5f, (float)(show - SPLAT_SHOW_DEPTH), 0, 0}},
         };
         sg_apply_pipeline(S.depth_view_pip);
-        sg_apply_bindings(&(sg_bindings){.views[VIEW_depth_view_z] = S.native.zbuf_tex, .samplers[SMP_depth_view_smp] = S.nearest});
+        sg_apply_bindings(&(sg_bindings){.views[VIEW_depth_view_z] = source, .samplers[SMP_depth_view_smp] = S.nearest});
         sg_apply_uniforms(UB_vs_quad_params, &SG_RANGE(qp));
         sg_apply_uniforms(UB_fs_depth_view_params, &SG_RANGE(dv));
         sg_draw(0, 4, 1);

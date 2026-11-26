@@ -435,7 +435,16 @@ in vec2 v_uv;
 out vec4 frag_color;
 void main() {
     ivec2 size = textureSize(sampler2D(depth_view_z, depth_view_smp), 0);
-    float z = texelFetch(sampler2D(depth_view_z, depth_view_smp), ivec2(v_uv * vec2(size)), 0).r;
+    vec4 sampleValue = texelFetch(sampler2D(depth_view_z, depth_view_smp), ivec2(v_uv * vec2(size)), 0);
+    if (bands.y == 1.0) { frag_color = vec4(vec3(sampleValue.r), 1.0); return; }
+    if (bands.y == 2.0) {
+        frag_color = vec4(sampleValue.rg, float(sampleValue.b + sampleValue.a > 0.0), 1.0); return;
+    }
+    if (bands.y == 3.0) {
+        // The integer tag and its fractional reference stop occupy separate colour bytes.
+        frag_color = vec4(floor(sampleValue.a)/255.0, fract(sampleValue.a), 0.0, 1.0); return;
+    }
+    float z = sampleValue.r;
     if (z >= 1.0) { frag_color = vec4(0.35, 0.0, 0.0, 1.0); return; }
     float d = z / range.y + range.x;
     float t = clamp((d - range.z) / range.w + 0.5, 0.0, 1.0);

@@ -139,6 +139,10 @@ static JSValue js_diag_frame_stats(JSContext *ctx, JSValueConst this_val,
                     JS_NewFloat64(ctx, (double)beats));
   JS_SetPropertyStr(ctx, obj, "frames",
                     JS_NewFloat64(ctx, (double)frames));
+  const sg_frame_stats gpu = sg_query_stats().prev_frame;
+  JS_SetPropertyStr(ctx, obj, "passes", JS_NewUint32(ctx, gpu.num_passes));
+  JS_SetPropertyStr(ctx, obj, "draws", JS_NewUint32(ctx, gpu.num_draw));
+  JS_SetPropertyStr(ctx, obj, "pipelines", JS_NewUint32(ctx, gpu.num_apply_pipeline));
   return obj;
 }
 
