@@ -727,6 +727,7 @@ layout(binding=1) uniform fs_resolve_params {
     vec4 depth_scale; // normalised depth per unit
     vec4 bloom_grid;  // x, y = offset (0..3) of the world-anchored bloom blocks in native pixels
     vec4 own[16]; // own palette k (1..15): x = size, y = dither
+    vec4 occlusion; // x = ambient-occlusion probe step (0 = off), y = strength, z = wobble amplitude, w = wobble cycles per unit
 };
 @image_sample_type u_scene unfilterable_float
 layout(binding=0) uniform texture2D u_scene;
@@ -748,6 +749,8 @@ layout(binding=8) uniform texture2D u_surface;
 @image_sample_type u_shadow unfilterable_float
 layout(binding=9) uniform texture2D u_shadow;
 layout(binding=10) uniform texture2D u_snow;
+@image_sample_type u_occlusion unfilterable_float
+layout(binding=13) uniform texture2D u_occlusion;
 #endif
 #ifdef SOFT_LAYER
 @image_sample_type u_layer unfilterable_float
@@ -787,9 +790,52 @@ int pixelNearest(vec3 c, bool solid, int k) {
 #ifdef ART_POST
 // A host port of KIT.light.glsl (Ink Studio, MIT). The ramp contains actual
 // world palette indices. Receivers and casters use the same light-space view.
-float sunLevel(vec3 n,float visibility){
+float sunLevel(vec3 n,float visibility,float ao){
     float daylight=sunVector.w;
-    return .13+.23*(.5+.5*n.y)+.69*daylight*visibility*max(dot(n,sunVector.xyz),0.0);
+    float ambient=.13+.23*(.5+.5*n.y);
+    if(ao<1.0) ambient*=ao;
+    return ambient+.69*daylight*visibility*max(dot(n,sunVector.xyz),0.0);
+}
+// Distance to the solid columns of the occlusion grid around p, negative inside one.
+float columnField(vec3 p){
+    ivec2 extent=textureSize(sampler2D(u_occlusion,u_smp),0);
+    ivec2 cell=ivec2(floor(p.xz));
+    float best=1e3;
+    for(int dz=-2;dz<=2;dz++) for(int dx=-2;dx<=2;dx++){
+        ivec2 q=cell+ivec2(dx,dz);
+        if(any(lessThan(q,ivec2(0))) || any(greaterThanEqual(q,extent))) continue;
+        float top=texelFetch(sampler2D(u_occlusion,u_smp),q,0).r;
+        vec2 lo=vec2(q), outside=max(max(lo-p.xz,p.xz-lo-1.0),vec2(0));
+        float above=max(p.y-top,0.0);
+        vec2 inside=min(p.xz-lo,lo+1.0-p.xz);
+        float d=outside.x>0.0 || outside.y>0.0 || above>0.0 ? length(vec3(outside.x,above,outside.y))
+                                                             : -min(min(inside.x,inside.y),top-p.y);
+        best=min(best,d);
+    }
+    return best;
+}
+// Ink Studio sculpt.js light(): three probes along the normal, weighted 1, .6, .36.
+float columnOcclusion(vec3 world,vec3 n){
+    if(occlusion.x<=0.0) return 1.0;
+    float occ=0.0,w=1.0;
+    for(int j=1;j<=3;j++){
+        float h=occlusion.x*float(j);
+        occ+=max(0.0,h-columnField(world+n*h))*w/h;
+        w*=.6;
+    }
+    return clamp(1.0-occlusion.y*occ/1.96,0.0,1.0);
+}
+float worldHash(vec3 p){
+    p=fract(p*.1031);
+    p+=dot(p,p.zyx+31.32);
+    return fract((p.x+p.y)*p.z);
+}
+float worldNoise(vec3 p){
+    vec3 i=floor(p),f=fract(p);
+    f=f*f*(3.0-2.0*f);
+    float a=mix(mix(worldHash(i),worldHash(i+vec3(1,0,0)),f.x),mix(worldHash(i+vec3(0,1,0)),worldHash(i+vec3(1,1,0)),f.x),f.y);
+    float b=mix(mix(worldHash(i+vec3(0,0,1)),worldHash(i+vec3(1,0,1)),f.x),mix(worldHash(i+vec3(0,1,1)),worldHash(i+vec3(1,1,1)),f.x),f.y);
+    return mix(a,b,f.z);
 }
 vec3 fragmentLamps(vec3 world,vec3 normal){
     ivec2 cell=ivec2(floor(world.xz))-ivec2(lightRect.xy);
@@ -841,7 +887,8 @@ vec3 daylightColor(vec3 base,int ownPalette,ivec2 pixel,vec4 surface){
     float sunShare=shadow*(1.0-.52*weather.y*smoothstep(.33,.79,cloud));
     vec3 lamps=fragmentLamps(world,n);
     float lampLevel=max(lamps.r,max(lamps.g,lamps.b));
-    float level=sunLevel(n,sunShare)+lampLevel*.63;
+    float level=sunLevel(n,sunShare,columnOcclusion(world,n))+lampLevel*.63;
+    if(occlusion.z>0.0) level+=occlusion.z*(worldNoise(world*occlusion.w+vec3(7,0,0))-.5);
     // Authored materials name their ramp; older geometry starts at its nearest base colour.
     int mat=surface.w>=2.0 ? int(floor(surface.w))-2 : pixelNearest(base,false,0);
     vec4 row=ramps[clamp(mat,0,63)];
