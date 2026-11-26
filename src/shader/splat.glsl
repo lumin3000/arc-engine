@@ -727,6 +727,7 @@ layout(binding=1) uniform fs_resolve_params {
     vec4 depth_scale; // normalised depth per unit
     vec4 bloom_grid;  // x, y = offset (0..3) of the world-anchored bloom blocks in native pixels
     vec4 own[16]; // own palette k (1..15): x = size, y = dither
+    vec4 layer_opts; // x = 1: material inks dither over their whole coverage
 };
 @image_sample_type u_scene unfilterable_float
 layout(binding=0) uniform texture2D u_scene;
@@ -966,7 +967,8 @@ void main() {
             // nearest-colour search can introduce a third material at their edge.
             float threshold = (bayer((dp.x & 3) + ((dp.y & 3) << 2)) + .5) / 16.0;
             // Sub-visible tails leave the underlying face unchanged after quantization.
-            if (clear || layer.a > .5 + .30 * (threshold - .5)) c = ink;
+            float cut = layer_opts.x > .5 ? threshold : .5 + .30 * (threshold - .5);
+            if (clear || layer.a > cut) c = ink;
         } else {
             c = pixelMapped(0,pixelNearest(clamp((clear ? ink : mix(c,ink,layer.a)) + noise,0.0,1.0),false,0));
         }

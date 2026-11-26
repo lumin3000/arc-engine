@@ -61,6 +61,7 @@ typedef struct Splat_View {
     int scale;          // composite scale in physical px per art px; 0 = largest integer fit
     bool footprint;     // integrate translucent opacity at four quarter-pixel offsets
     float soft_min_sigma, soft_max_sigma; // projected short-axis sigma in art pixels, 0 = unbounded
+    bool soft_coverage; // material inks dither over their whole translucent coverage, not a cut near half
     bool soft;          // use Gaussian opacity for solid points (Ink soft option)
     int static_cut;     // 1 = draw the static cloud with the opaque cut too (diagnostics)
     int lod_force;      // chunk worlds: -1 = pick the level from the art-pixel size, else that level

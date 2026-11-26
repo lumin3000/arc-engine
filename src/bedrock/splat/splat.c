@@ -2365,6 +2365,7 @@ void splat_render_offscreen(void) {
     rp.phase = (Splat_Vec4){{(float)S.view.phase_x, (float)S.view.phase_y,
                              S.view.outline_step / (2.0f * S.view.radius), S.view.transparent ? 1.0f : 0.0f}};
     for (int k = 1; k <= S.own_n; k++) rp.own[k] = (Splat_Vec4){{S.own_opt[k][0], S.own_opt[k][1], 0, 0}};
+    rp.layer_opts = (Splat_Vec4){{S.view.soft_coverage ? 1.0f : 0.0f, 0, 0, 0}};
     vs_quad_params_t qp = {.quad = {{flip, 0, 0, 0}}};
     if (post_enabled) {
         float art_world=2.0f*S.view.ortho_half_h/S.art_h;
