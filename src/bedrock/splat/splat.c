@@ -544,6 +544,7 @@ typedef struct {
 } Splat_Sorted;
 
 typedef struct {
+    float soft_lo[SPLAT_LOD_LEVELS][3], soft_hi[SPLAT_LOD_LEVELS][3];
     uint32_t soft[SPLAT_LOD_LEVELS];
     uint32_t start[SPLAT_LOD_LEVELS], count[SPLAT_LOD_LEVELS];   // splat ranges per level
     float lo[SPLAT_LOD_LEVELS][3], hi[SPLAT_LOD_LEVELS][3];      // per-level bounds, grown by that level's largest extent
@@ -577,6 +578,7 @@ static struct {
     sg_sampler nearest;
     sg_buffer instances;
     uint32_t count, soft_total;
+    float soft_lo[3], soft_hi[3];
     Splat_View view;
     bool have_view;
     float pal[SPLAT_MAX_PALETTE][4];
@@ -1181,14 +1183,28 @@ static bool translucent(float density) {
     return density > 0.0f && density < 1.0f;
 }
 
-static uint32_t emit_sorted(const float *src, const Sort_Item *items, uint32_t n, float *dst, uint32_t soft) {
+// The soft tail has its own bounds: an opaque foreground in the same chunk must not
+// activate a layer for translucent geometry outside the viewport.
+static void soft_bounds(const float *rows, uint32_t n, float lo[3], float hi[3]) {
+    for (int a=0;a<3;a++) { lo[a]=HUGE_VALF; hi[a]=-HUGE_VALF; }
+    const int diagonal[3]={4,8,10};
+    for (uint32_t i=0;i<n;i++) {
+        const float *row=rows+(size_t)i*SPLAT_FLOATS;
+        for (int a=0;a<3;a++) {
+            const float radius=3.0f*sqrtf(fmaxf(0.0f,row[diagonal[a]]));
+            lo[a]=fminf(lo[a],row[a]-radius);
+            hi[a]=fmaxf(hi[a],row[a]+radius);
+        }
+    }
+}
+
+static void emit_sorted(const float *src, const Sort_Item *items, uint32_t n, float *dst, uint32_t soft) {
     uint32_t opaque_at = 0, soft_at = n - soft;
     for (uint32_t i = 0; i < n; i++) {
         const float *row = src + (size_t)items[i].idx * SPLAT_FLOATS;
         uint32_t at = soft && translucent(row[3]) ? soft_at++ : opaque_at++;
         memcpy(dst + (size_t)at * SPLAT_FLOATS, row, SPLAT_FLOATS * sizeof(float));
     }
-    return soft;
 }
 
 // drops the static cloud, whichever form it has
@@ -1230,6 +1246,7 @@ void splat_upload(const Splat_Cloud *c, const float V[16]) {
     free(items);
     // a single cloud replaces any chunk world
     static_clear();
+    if (soft) soft_bounds(sorted+(size_t)(c->count-soft)*SPLAT_FLOATS,soft,S.soft_lo,S.soft_hi);
     S.instances = sg_make_buffer(&(sg_buffer_desc){
         .usage = {.vertex_buffer = true, .immutable = true},
         .data = {.ptr = sorted, .size = bytes},
@@ -1335,7 +1352,7 @@ static uint32_t lod_merge(const float *src, uint32_t n, float cell, float *dst, 
         uint32_t b = a;
         while (b < n && it[b].key == it[a].key) b++;
         const bool soft = (it[a].key >> 63) != 0;
-        double w = 0, m[3] = {0, 0, 0}, col[3] = {0, 0, 0}, al = 0, flame = 0;
+        double w = 0, m[3] = {0, 0, 0}, col[3] = {0, 0, 0}, al = 0, flame = 0, transmission = 1;
         for (uint32_t k = a; k < b; k++) {
             const float *d = src + (size_t)it[k].idx * SPLAT_FLOATS;
             const double wk = 1.0;
@@ -1346,8 +1363,17 @@ static uint32_t lod_merge(const float *src, uint32_t n, float cell, float *dst, 
             col[0] += wk * (pk % 256);
             col[1] += wk * ((pk / 256) % 256);
             col[2] += wk * (pk / 65536);
-            if (soft) al += d[3];
+            if (soft) { al += d[3]; transmission *= 1.0 - d[3]; }
             else if (d[3] > al) al = d[3];
+        }
+        // A Gaussian with mean density cannot reproduce a group whose overlapping
+        // centres accumulate substantially more opacity. Retain the group's rows
+        // instead of inventing a larger covariance or turning it into a solid dab.
+        if (soft && b-a > 1 && al/w < .90*(1.0-transmission)) {
+            for (uint32_t k=a;k<b;k++)
+                memcpy(dst+(size_t)out++*SPLAT_FLOATS,src+(size_t)it[k].idx*SPLAT_FLOATS,SPLAT_FLOATS*sizeof(float));
+            a=b;
+            continue;
         }
         for (int q = 0; q < 3; q++) m[q] /= w;
         const float *closest = src + (size_t)it[a].idx * SPLAT_FLOATS;
@@ -1434,7 +1460,7 @@ Splat_Cloud *splat_cloud_merged(const Splat_Cloud *c, float cell) {
 
 // one level of one chunk: its rows sorted back to front for V into dst, and its bounds grown by
 // the largest splat extent
-static uint32_t level_emit(const float *src, uint32_t cnt, const float *V, float *dst, float lo[3], float hi[3],
+static uint32_t level_emit(const float *src, uint32_t cnt, const float *V, float *dst, float lo[3], float hi[3], float soft_lo[3], float soft_hi[3],
                        Sort_Item **items_io, uint32_t *items_cap) {
     for (int a = 0; a < 3; a++) { lo[a] = 1e30f; hi[a] = -1e30f; }
     float ext = 0;
@@ -1458,7 +1484,9 @@ static uint32_t level_emit(const float *src, uint32_t cnt, const float *V, float
     }
     for (int a = 0; a < 3; a++) { lo[a] -= ext; hi[a] += ext; }
     qsort(items, cnt, sizeof(Sort_Item), cmp_key);
-    return emit_sorted(src, items, cnt, dst, soft);
+    emit_sorted(src, items, cnt, dst, soft);
+    if (soft) soft_bounds(dst+(size_t)(cnt-soft)*SPLAT_FLOATS,soft,soft_lo,soft_hi);
+    return soft;
 }
 
 struct Splat_Baked {
@@ -1533,7 +1561,7 @@ Splat_Baked *splat_chunks_bake(Splat_Chunks *ch, const float V[16]) {
             const uint32_t cnt = lev_n[k * SPLAT_LOD_LEVELS + l];
             r->start[l] = at;
             r->count[l] = cnt;
-            r->soft[l] = level_emit(src, cnt, V, all + (size_t)at * SPLAT_FLOATS, r->lo[l], r->hi[l], &items, &items_cap);
+            r->soft[l] = level_emit(src, cnt, V, all + (size_t)at * SPLAT_FLOATS, r->lo[l], r->hi[l], r->soft_lo[l], r->soft_hi[l], &items, &items_cap);
             at += cnt;
             free(lev[k * SPLAT_LOD_LEVELS + l]);
         }
@@ -1615,7 +1643,7 @@ Splat_Chunk_Baked *splat_chunk_bake(float *rows, uint32_t n, const float V[16]) 
     for (int l = 0; l < SPLAT_LOD_LEVELS; l++) {
         B->r.start[l] = at;
         B->r.count[l] = lev_n[l];
-        B->r.soft[l] = level_emit(lev[l], lev_n[l], V, B->all + (size_t)at * SPLAT_FLOATS, B->r.lo[l], B->r.hi[l], &items, &items_cap);
+        B->r.soft[l] = level_emit(lev[l], lev_n[l], V, B->all + (size_t)at * SPLAT_FLOATS, B->r.lo[l], B->r.hi[l], B->r.soft_lo[l], B->r.soft_hi[l], &items, &items_cap);
         at += lev_n[l];
         free(lev[l]);
     }
@@ -2033,7 +2061,7 @@ static void layer_range(sg_buffer buffer, uint32_t first, uint32_t count) {
 }
 
 static sg_pixel_format layer_color_format(void) {
-    return sg_query_pixelformat(SG_PIXELFORMAT_RGBA32F).blend ? SG_PIXELFORMAT_RGBA32F : SG_PIXELFORMAT_RGBA16F;
+    return !post_enabled && sg_query_pixelformat(SG_PIXELFORMAT_RGBA32F).blend ? SG_PIXELFORMAT_RGBA32F : SG_PIXELFORMAT_RGBA16F;
 }
 
 static void layer_resources(Splat_Layer *layer, const Splat_Target *t) {
@@ -2155,7 +2183,8 @@ static void draw_splats(const Splat_Target *t, const Splat_Detail *detail, const
             sg_apply_bindings(&(sg_bindings){.vertex_buffers[0] = S.instances,.views[VIEW_lamp_cells]=S.lamp_tex,.samplers[SMP_lamp_smp]=S.nearest});
             const uint32_t solid = S.count - S.soft_total;
             if (solid) sg_draw(0, 4, (int)solid);
-            if (layer && S.soft_total) layer_range(S.instances, solid, S.soft_total);
+            if (layer && S.soft_total && box_visible(S.soft_lo,S.soft_hi,v->view,focal,cx,cy,t->w,t->h))
+                layer_range(S.instances, solid, S.soft_total);
             S.splats_drawn = solid;
         } else {
             // coarsest level whose merge cell is no larger than one pixel of this target
@@ -2174,7 +2203,7 @@ static void draw_splats(const Splat_Target *t, const Splat_Detail *detail, const
                 const Splat_Chunk_Range *r = w ? &w->r : &S.chunks[c];
                 if (!r->count[lvl] || !box_visible(r->lo[lvl], r->hi[lvl], v->view, focal, cx, cy, t->w, t->h)) continue;
                 uint32_t solid = r->count[lvl] - r->soft[lvl];
-                if (layer && r->soft[lvl])
+                if (layer && r->soft[lvl] && box_visible(r->soft_lo[lvl],r->soft_hi[lvl],v->view,focal,cx,cy,t->w,t->h))
                     layer_range(w ? w->buf : S.instances, r->start[lvl] + solid, r->soft[lvl]);
                 if (!solid) continue;
                 sg_apply_bindings(&(sg_bindings){
@@ -2375,9 +2404,10 @@ void splat_render_offscreen(void) {
         .samplers[SMP_u_smp] = S.nearest,
     };
     if (layer->drawn) {
+        rp.depth_scale.v[3] = S.layers[0].drawn > 0;
         resolve_bindings.views[VIEW_u_layer] = layer->color_tex;
         if (post_enabled) resolve_bindings.views[VIEW_u_layer_surface] = layer->surface_tex;
-        else resolve_bindings.views[VIEW_u_sample_layer] = S.layers[0].color_tex;
+        else resolve_bindings.views[VIEW_u_sample_layer] = S.layers[0].drawn ? S.layers[0].color_tex : layer->color_tex;
     }
     sg_apply_bindings(&resolve_bindings);
     sg_apply_uniforms(UB_vs_quad_params, &SG_RANGE(qp));
@@ -2466,25 +2496,28 @@ void splat_composite(Splat_Show show) {
         sg_apply_viewport(0,0,sw,sh,true);
         return;
     }
-    if (show >= SPLAT_SHOW_DEPTH && show <= SPLAT_SHOW_MATERIAL) {
-        if (show >= SPLAT_SHOW_GEOMETRY && !post_enabled)
+    if (show >= SPLAT_SHOW_DEPTH && show <= SPLAT_SHOW_MATERIAL_BITS) {
+        const bool exact = show >= SPLAT_SHOW_DEPTH_BITS;
+        const int attachment = exact ? show - SPLAT_SHOW_DEPTH_BITS : show - SPLAT_SHOW_DEPTH;
+        if (exact && k < 2) SPLAT_FATAL("[splat] raw attachment diagnostics need two physical pixels per art pixel\n");
+        if (attachment >= 2 && !post_enabled)
             SPLAT_FATAL("[splat] surface diagnostics require post-processing\n");
         sg_view source = S.native.zbuf_tex;
-        if (show == SPLAT_SHOW_NORMALIZED_DEPTH) source = S.native.depth_tex;
-        if (show == SPLAT_SHOW_GEOMETRY) source = S.native.normal_tex;
-        if (show == SPLAT_SHOW_MATERIAL) source = S.native.surface_tex;
+        if (attachment == 1) source = S.native.depth_tex;
+        if (attachment == 2) source = S.native.normal_tex;
+        if (attachment == 3) source = S.native.surface_tex;
         const Splat_View *v = &S.view;
         const float zrad = S.scene_radius > v->radius ? S.scene_radius : v->radius;
         fs_depth_view_params_t dv = {
             .range = {{v->eye_dist - zrad - 1.0f, 1.0f / (2.0f * zrad + 2.0f), v->eye_dist, 4.0f * v->ortho_half_h}},
-            .bands = {{0.5f, (float)(show - SPLAT_SHOW_DEPTH), 0, 0}},
+            .bands = {{0.5f, (float)attachment, exact, 0}},
         };
         sg_apply_pipeline(S.depth_view_pip);
         sg_apply_bindings(&(sg_bindings){.views[VIEW_depth_view_z] = source, .samplers[SMP_depth_view_smp] = S.nearest});
         sg_apply_uniforms(UB_vs_quad_params, &SG_RANGE(qp));
         sg_apply_uniforms(UB_fs_depth_view_params, &SG_RANGE(dv));
         sg_draw(0, 4, 1);
-        ground_draw_art();
+        if (!exact) ground_draw_art();
         sg_apply_viewport(0, 0, sw, sh, true);
         return;
     }

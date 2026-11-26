@@ -74,3 +74,11 @@ the header used by these builds and has not received this local extension.
 `ARC_WINDOW_MAIN_DISPLAY` 延续既有固定物理尺寸截图约定，默认关闭高 DPI；`ARC_HIGH_DPI=0|1` 可显式覆盖，用于同屏 1x／2x 验收。其他值拒绝启动。不得把物理截图像素直接作为注入鼠标坐标。
 
 主消费者 Mac Retina 实测逻辑 1147×720／物理 2294×1440；五档字号截图、实际进图与逻辑坐标设置按钮点击、2x UI 探针通过。1x 全金图 9/10，旧侧栏差异仍为 3.547，未重立基线。另一个消费者以此引擎构建失败：其 Makefile 缺 jtask/compat 头路径，补 CLI 路径后其 main.c 仍使用本次改动前已不存在的 startup_ambiance_event 字段；未修改该消费者。Windows／WASM 未实测。
+
+## 静态半透明 splat
+
+静态点的密度处于开区间 `(0, 1)` 时，引擎按深度排序并绘入独立的预乘颜色层。它测试不透明场景的硬件深度，日照投影、网格法线标签、归一化深度和材质缓冲仍由不透明通道提供。静态分块每一级都有独立的半透明段。合并使用平均密度和原始协方差矩；平均密度不足以保持叠加不透明度的组保留各行。
+
+`Splat_View.soft` 为实心 Gaussian 开启软透明度曲线。`footprint` 对静态半透明点用四个四分之一像素偏移积分。`soft_min_sigma`、`soft_max_sigma` 的单位是美术像素，零值关闭相应界限。静态行第 16 个浮点数可存储加一的八面体 UNORM8 法线编码，用于贴面深度和日照。未提供法线时沿用点中心深度。
+
+`splat_stats()` 返回美术格半透明行数 `translucent_drawn` 和启用标记 `translucent_active`。硬件深度、归一化深度附件、网格标签、材质号各有 `SPLAT_SHOW_*_BITS` 诊断视图。每个美术像素至少占两个物理像素时，相邻两列的红绿通道编码四个字节。

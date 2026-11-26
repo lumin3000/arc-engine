@@ -514,6 +514,16 @@ out vec4 frag_color;
 void main() {
     ivec2 size = textureSize(sampler2D(depth_view_z, depth_view_smp), 0);
     vec4 sampleValue = texelFetch(sampler2D(depth_view_z, depth_view_smp), ivec2(v_uv * vec2(size)), 0);
+    if (bands.z > 0.5) {
+        uint value = floatBitsToUint(bands.y == 3.0 ? sampleValue.a : sampleValue.r);
+        if (bands.y == 1.0 || bands.y == 2.0) {
+            uvec4 bytes = uvec4(round(sampleValue * 255.0));
+            value = bytes.r | (bytes.g<<8) | (bytes.b<<16) | (bytes.a<<24);
+        }
+        uint pair = value >> uint((int(gl_FragCoord.x) & 1) * 16);
+        frag_color = vec4(float(pair & 255u)/255.0, float((pair>>8) & 255u)/255.0, 0.0, 1.0);
+        return;
+    }
     if (bands.y == 1.0) { frag_color = vec4(vec3(sampleValue.r), 1.0); return; }
     if (bands.y == 2.0) {
         frag_color = vec4(sampleValue.rg, float(sampleValue.b + sampleValue.a > 0.0), 1.0); return;
@@ -870,7 +880,7 @@ void main() {
         ivec2 q = stor(clampS(p * 2 + ivec2(i & 1, i >> 1)), size.w);
         samples[i] = texelFetch(sampler2D(u_scene, u_smp), q, 0).rgb;
 #if defined(SOFT_LAYER) && !defined(ART_POST)
-        vec4 sample_layer = texelFetch(sampler2D(u_sample_layer,u_smp),q,0);
+        vec4 sample_layer = depth_scale.w > 0.5 ? texelFetch(sampler2D(u_sample_layer,u_smp),q,0) : vec4(0);
         samples[i] = floor((sample_layer.rgb + samples[i]*(1.0-sample_layer.a))*255.0+.5)/255.0;
 #endif
         vec4 dq = texelFetch(sampler2D(u_depth, u_smp), q, 0);
@@ -939,7 +949,7 @@ void main() {
     if (layer.a > 0.0) {
         vec3 ink = layer.rgb / layer.a;
         if (reconstruct.w > .5) ink = daylightColor(ink, 0, p, texelFetch(sampler2D(u_layer_surface,u_smp),fp,0));
-        c = pixelMapped(0,pixelNearest(clamp(mix(c,ink,layer.a) + noise,0.0,1.0),false,0));
+        c = pixelMapped(0,pixelNearest(clamp((clear ? ink : mix(c,ink,layer.a)) + noise,0.0,1.0),false,0));
     }
 #endif
     vec4 center=texelFetch(sampler2D(u_geometry,u_smp),fp,0);

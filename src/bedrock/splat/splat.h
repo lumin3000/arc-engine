@@ -83,6 +83,11 @@ typedef enum {
     SPLAT_SHOW_NORMALIZED_DEPTH,
     SPLAT_SHOW_GEOMETRY,
     SPLAT_SHOW_MATERIAL,
+    // Lossless diagnostics: each adjacent pair of physical pixels carries four source bytes.
+    SPLAT_SHOW_DEPTH_BITS,
+    SPLAT_SHOW_NORMALIZED_BITS,
+    SPLAT_SHOW_GEOMETRY_BITS,
+    SPLAT_SHOW_MATERIAL_BITS,
 } Splat_Show;
 
 typedef struct Splat_Stats {
