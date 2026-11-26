@@ -2102,7 +2102,7 @@ static void draw_splats(const Splat_Target *t, const Splat_Detail *detail, const
     if (layer) layer->drawn = 0;
     S.range_count = 0;
     vs_splat_params_t p;
-    p.splatOptions = (Splat_Vec4){{v->soft, 0, 0, 0}};
+
     p.lampOrigin = (Splat_Vec4){{(float)S.lamp_x, (float)S.lamp_z, 0, 0}};
     p.lampFrame=(Splat_Vec4){{live_sun?0.0f:(float)S.lamp_w,(float)S.lamp_h,v->lamp_seconds,v->lamp_height}};
     memcpy(p.view.v, v->view, sizeof(p.view.v));
@@ -2111,6 +2111,8 @@ static void draw_splats(const Splat_Target *t, const Splat_Detail *detail, const
     const int w = detail ? v->art_w * v->scale : t->w;
     const int h = detail ? v->art_h * v->scale : t->h;
     const double focal = h / (2.0 * v->ortho_half_h);
+    const float pitch = (float)h / v->art_h;
+    p.splatOptions = (Splat_Vec4){{v->soft, pitch*v->soft_min_sigma, pitch*v->soft_max_sigma, 0}};
     const float cx = (float)(focal*v->view[12] + w*0.5 - (detail ? detail->x : 0));
     const float cy = (float)(focal*v->view[13] + h*0.5 - (detail ? detail->y : 0));
     p.cam = (Splat_Vec4){{cx, cy, (float)t->w, (float)t->h}};
@@ -2251,7 +2253,7 @@ static void draw_splats(const Splat_Target *t, const Splat_Detail *detail, const
     sg_end_pass();
     if (S.range_count) {
         p.zr.v[2] = p.zr.v[3] = 0;
-        fp.mode = (Splat_Vec4){{0}};
+        fp.mode = (Splat_Vec4){{0,0,0,v->footprint}};
         fp.tint = (Splat_Vec4){{0}};
         draw_layer(layer, t, &p, &fp);
         S.pass_splats[t == &S.native] += layer->drawn;

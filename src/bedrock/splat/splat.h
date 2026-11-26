@@ -59,6 +59,8 @@ typedef struct Splat_View {
     float outline_step; // world depth step that draws a contour when outline is on
     int phase_x, phase_y; // ordered-dither phase of art pixel (0,0), so the pattern stays on the world
     int scale;          // composite scale in physical px per art px; 0 = largest integer fit
+    bool footprint;     // integrate translucent opacity at four quarter-pixel offsets
+    float soft_min_sigma, soft_max_sigma; // projected short-axis sigma in art pixels, 0 = unbounded
     bool soft;          // use Gaussian opacity for solid points (Ink soft option)
     int static_cut;     // 1 = draw the static cloud with the opaque cut too (diagnostics)
     int lod_force;      // chunk worlds: -1 = pick the level from the art-pixel size, else that level

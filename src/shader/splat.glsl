@@ -102,6 +102,25 @@ void splat_project(int corner, vec3 pos, float al, float c00, float c01, float c
     float A = dot(a, u) + 0.15;
     float B = dot(b, u);
     float C = dot(b, w) + 0.15;
+#ifdef SOFT_LAYER
+    // Change just the smaller eigenvalue. Bounds are scaled to this target's pixel pitch.
+    if (splatOptions.y > 0.0 || splatOptions.z > 0.0) {
+        float gap = length(vec2(A-C, 2.0*B));
+        float minor = max(0.0, (A+C-gap)*0.5);
+        float sigma = max(sqrt(minor), splatOptions.y);
+        if (splatOptions.z > 0.0) sigma = min(sigma, splatOptions.z);
+        float change = sigma*sigma-minor;
+        if (gap > 1e-6) {
+            vec2 axis = vec2(A-C, 2.0*B)/gap;
+            A += change * (1.0-axis.x)*0.5;
+            C += change * (1.0+axis.x)*0.5;
+            B -= change * axis.y*0.5;
+        } else {
+            A += change;
+            C += change;
+        }
+    }
+#endif
     float det = A * C - B * B;
     if (al <= 0.0 || pz > -dep.w || det <= 0.0) {
         gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
@@ -331,18 +350,35 @@ layout(location=3) out vec4 frag_surface;
 #endif
 #endif
 
+#ifdef SOFT_LAYER
+float gaussianSample(vec2 d, float gain) {
+    float weight = -0.5 * (v_conic.x*d.x*d.x + v_conic.z*d.y*d.y) - v_conic.y*d.x*d.y;
+    return weight < -4.5 || weight > 0.0 ? 0.0 : min(0.99, gain * exp(weight));
+}
+#endif
+
 void main() {
     vec2 fc = vec2(gl_FragCoord.x, frag.w > 0.5 ? frag.z - gl_FragCoord.y : gl_FragCoord.y);
     vec2 d = (fc - frag.xy) - v_rel;
     float dx = d.x, dy = d.y;
     float pw = -0.5 * (v_conic.x * dx * dx + v_conic.z * dy * dy) - v_conic.y * dx * dy;
+#ifdef SOFT_LAYER
+    if (mode.w == 0.0 && (pw > 0.0 || pw < -4.5)) discard;
+#else
     if (pw > 0.0 || pw < -4.5) discard;
+#endif
     bool ground = v_col.a < 0.0;
     float al = abs(v_col.a);
     float gg = al * exp(pw);
     float a = min(0.99, gg);
     bool solid = al >= 1.0;
     if (solid && mode.z == 0.0) a = 0.99 * smoothstep(0.38, 0.62, gg);
+#ifdef SOFT_LAYER
+    if (mode.w > 0.0) {
+        a = 0.25 * (gaussianSample(d+vec2(-.25,-.25), al) + gaussianSample(d+vec2(.25,-.25), al)
+                  + gaussianSample(d+vec2(-.25,.25), al) + gaussianSample(d+vec2(.25,.25), al));
+    }
+#endif
     if (a < 0.004) discard;
     // Adjacent ground footprints overlap on the same plane. A translucent rim
     // can otherwise write depth before the neighbour fills in the background.
