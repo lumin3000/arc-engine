@@ -2487,10 +2487,15 @@ void splat_composite(Splat_Show show) {
     if ((raw || sample_raw || show == SPLAT_SHOW_NATIVE) && layer->drawn) {
         if (!S.layer_raw.id) S.layer_raw = sg_make_pipeline(&(sg_pipeline_desc){
             .shader=sg_make_shader(layer_raw_shader_desc(sg_query_backend())),
-            .primitive_type=SG_PRIMITIVETYPE_TRIANGLE_STRIP,.label="translucent-raw"});
+            .primitive_type=SG_PRIMITIVETYPE_TRIANGLE_STRIP,
+            .colors[0].blend={.enabled=true,.src_factor_rgb=SG_BLENDFACTOR_ONE,
+                .dst_factor_rgb=SG_BLENDFACTOR_ONE_MINUS_SRC_ALPHA,.src_factor_alpha=SG_BLENDFACTOR_ZERO,
+                .dst_factor_alpha=SG_BLENDFACTOR_ONE},.label="translucent-raw"});
         sg_apply_pipeline(S.layer_raw);
         sg_apply_bindings(&(sg_bindings){.views[VIEW_u_raw_base]=tex,.views[VIEW_u_raw_layer]=layer->color_tex,
             .samplers[SMP_u_raw_smp]=S.nearest});
+        fs_layer_raw_params_t opts = {.raw_opts={{raw || sample_raw,0,0,0}}};
+        sg_apply_uniforms(UB_fs_layer_raw_params,&SG_RANGE(opts));
         sg_apply_uniforms(UB_vs_quad_params,&SG_RANGE(qp));
         sg_draw(0,4,1);
         sg_apply_viewport(0,0,sw,sh,true);

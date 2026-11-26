@@ -147,6 +147,11 @@ void splat_project(int corner, vec3 pos, float al, float c00, float c01, float c
     }
     // hardware depth: farther = larger, over the whole scene depth range
     float zd = clamp((-pz - zr.x) * zr.y - zr.w, 0.0, 1.0);
+#ifdef SOFT_LAYER
+    // Adjacent coplanar triangles can round their interpolated depth differently.
+    // Resolve ties within two depth ULPs on authored decals, leaving geometry in place.
+    if (planar) zd = max(0.0, zd - 2.0 * exp2(floor(log2(max(zd, 1e-20))) - 23.0));
+#endif
     gl_Position = vec4(ndc, zd, 1.0);
     v_rel = rel;
     v_conic = vec3(C / det, -B / det, A / det);
@@ -219,7 +224,13 @@ void main() {
     vec3 planeNormal = vec3(0,1,0);
 #ifdef SOFT_LAYER
     planar = a_material.w > 0.0;
-    if (planar) planeNormal = unpack_normal(a_material.w);
+    if (planar) {
+        planeNormal = unpack_normal(a_material.w);
+        // An octahedral UNORM8 pair has no exact zero in its signed coordinates.
+        // Restore the cardinal planes before projecting a decal onto its host face.
+        vec3 cardinal = round(planeNormal);
+        if (length(planeNormal-cardinal) < 0.006) planeNormal = cardinal;
+    }
 #endif
     if (is_flat_patch(a_pos.w))
         project_patch(gl_VertexIndex, pos, sqrt(vec3(a_cov0.x, a_cov1.x, a_cov1.z)), mat3(1.0), a_cov0.w);
@@ -948,8 +959,17 @@ void main() {
 #ifdef SOFT_LAYER
     if (layer.a > 0.0) {
         vec3 ink = layer.rgb / layer.a;
-        if (reconstruct.w > .5) ink = daylightColor(ink, 0, p, texelFetch(sampler2D(u_layer_surface,u_smp),fp,0));
-        c = pixelMapped(0,pixelNearest(clamp((clear ? ink : mix(c,ink,layer.a)) + noise,0.0,1.0),false,0));
+        vec4 receiver = texelFetch(sampler2D(u_layer_surface,u_smp),fp,0);
+        if (reconstruct.w > .5) ink = daylightColor(ink, 0, p, receiver);
+        if (receiver.w >= 2.0 && receiver.w < 126.0) {
+            // Explicit material inks dither between the two lit surfaces. A global
+            // nearest-colour search can introduce a third material at their edge.
+            float threshold = (bayer((dp.x & 3) + ((dp.y & 3) << 2)) + .5) / 16.0;
+            // Sub-visible tails leave the underlying face unchanged after quantization.
+            if (clear || layer.a > .5 + .30 * (threshold - .5)) c = ink;
+        } else {
+            c = pixelMapped(0,pixelNearest(clamp((clear ? ink : mix(c,ink,layer.a)) + noise,0.0,1.0),false,0));
+        }
     }
 #endif
     vec4 center=texelFetch(sampler2D(u_geometry,u_smp),fp,0);
@@ -1016,12 +1036,17 @@ layout(binding=0) uniform texture2D u_raw_base;
 layout(binding=1) uniform texture2D u_raw_layer;
 @sampler_type u_raw_smp nonfiltering
 layout(binding=0) uniform sampler u_raw_smp;
+layout(binding=1) uniform fs_layer_raw_params {
+    vec4 raw_opts;
+};
 in vec2 v_uv;
 out vec4 frag_color;
 void main() {
     vec4 base = texture(sampler2D(u_raw_base,u_raw_smp),v_uv);
     vec4 layer = texture(sampler2D(u_raw_layer,u_raw_smp),v_uv);
-    frag_color = vec4(layer.rgb + base.rgb * (1.0 - layer.a), 1.0);
+    float baseAlpha = raw_opts.x > 0.5 ? 1.0 : base.a;
+    float visibleBase = baseAlpha * (1.0 - layer.a);
+    frag_color = vec4(layer.rgb + base.rgb * visibleBase, layer.a + visibleBase);
 }
 @end
 @program layer_raw vs_quad fs_layer_raw

@@ -79,6 +79,6 @@ the header used by these builds and has not received this local extension.
 
 静态点的密度处于开区间 `(0, 1)` 时，引擎按深度排序并绘入独立的预乘颜色层。它测试不透明场景的硬件深度，日照投影、网格法线标签、归一化深度和材质缓冲仍由不透明通道提供。静态分块每一级都有独立的半透明段。合并使用平均密度和原始协方差矩；平均密度不足以保持叠加不透明度的组保留各行。
 
-`Splat_View.soft` 为实心 Gaussian 开启软透明度曲线。`footprint` 对静态半透明点用四个四分之一像素偏移积分。`soft_min_sigma`、`soft_max_sigma` 的单位是美术像素，零值关闭相应界限。静态行第 16 个浮点数可存储加一的八面体 UNORM8 法线编码，用于贴面深度和日照。未提供法线时沿用点中心深度。
+`Splat_View.soft` 为实心 Gaussian 开启软透明度曲线。`footprint` 对静态半透明点用四个四分之一像素偏移积分。`soft_min_sigma`、`soft_max_sigma` 的单位是美术像素，零值关闭相应界限。静态行第 16 个浮点数可存储加一的八面体 UNORM8 法线编码，用于贴面深度和日照。未提供法线时沿用点中心深度。 贴面的共面测试容许两个浮点深度刻度的舍入差。启用日照后，指定色阶编号的半透明笔触在底面和笔触两种受光颜色间做世界锚定的有序抖色。
 
 `splat_stats()` 返回美术格半透明行数 `translucent_drawn` 和启用标记 `translucent_active`。硬件深度、归一化深度附件、网格标签、材质号各有 `SPLAT_SHOW_*_BITS` 诊断视图。每个美术像素至少占两个物理像素时，相邻两列的红绿通道编码四个字节。
