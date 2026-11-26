@@ -820,7 +820,7 @@ vec3 daylightColor(vec3 base,int ownPalette,ivec2 pixel,vec4 surface){
     vec3 world=toWorld*eye;
     vec3 n=normalize(toWorld*vec3(surface.xy,sqrt(max(0.0,1.0-dot(surface.xy,surface.xy)))));
     float shadow=1.0;
-    if(sunVector.w>.01){
+    if(shadowGrid.w>0.0){ // texel size is zero when this frame has no shadow map
         vec3 l=(lightCamera*vec4(world,1)).xyz;
         vec2 uv=.5+l.xy*shadowGrid.x;
         if(opts.z>.5) uv.y=1.0-uv.y;

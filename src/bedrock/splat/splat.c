@@ -2316,20 +2316,24 @@ static void render_sun(fs_resolve_params_t *p){
     const float x=-cosf(angle),y=fmaxf(.13f,elevation),z=-.40f;
     const float len=sqrtf(x*x+y*y+z*z);
     p->sunVector=(Splat_Vec4){{x/len,y/len,z/len,fminf(1,fmaxf(0,(elevation+.14f)*3))}};
-    const float pitch=asinf(y/len), yaw=atan2f(x,z);
-    const float *v=eye->view;
-    float center[3];
-    for(int i=0;i<3;i++) center[i]=-v[4*i]*v[12]-v[4*i+1]*v[13]-v[4*i+2]*(v[14]+eye->eye_dist);
-    const int side=1024;
-    const float half=fmaxf(16,eye->ortho_half_h*sqrtf(1+powf((float)eye->art_w/eye->art_h,2))+10);
-    Splat_View light=splat_view_ortho(yaw,pitch,center,2*half/side,side,side,S.scene_radius,0);
-    light.static_cut=true;
-    if(!shadow_map.w) target_make(&shadow_map,side,side,"sun-shadow");
-    if(p->sunVector.v[3]>.01f) draw_splats(&shadow_map,NULL,&light);
     memcpy(p->camera.v,eye->view,sizeof p->camera.v);
-    memcpy(p->lightCamera.v,light.view,sizeof p->lightCamera.v);
     p->reconstruct=(Splat_Vec4){{2*eye->ortho_half_h/eye->art_h,eye->eye_dist,eye->radius,1}};
-    p->shadowGrid=(Splat_Vec4){{.5f/half,light.eye_dist-light.radius,.5f/light.radius,1.f/side}};
+    if (eye->disable_sun_shadows) {
+        target_destroy(&shadow_map);
+    } else if (p->sunVector.v[3] > .01f) {
+        const float pitch=asinf(y/len), yaw=atan2f(x,z);
+        const float *v=eye->view;
+        float center[3];
+        for(int i=0;i<3;i++) center[i]=-v[4*i]*v[12]-v[4*i+1]*v[13]-v[4*i+2]*(v[14]+eye->eye_dist);
+        const int side=1024;
+        const float half=fmaxf(16,eye->ortho_half_h*sqrtf(1+powf((float)eye->art_w/eye->art_h,2))+10);
+        Splat_View light=splat_view_ortho(yaw,pitch,center,2*half/side,side,side,S.scene_radius,0);
+        light.static_cut=true;
+        if(!shadow_map.w) target_make(&shadow_map,side,side,"sun-shadow");
+        draw_splats(&shadow_map,NULL,&light);
+        memcpy(p->lightCamera.v,light.view,sizeof p->lightCamera.v);
+        p->shadowGrid=(Splat_Vec4){{.5f/half,light.eye_dist-light.radius,.5f/light.radius,1.f/side}};
+    }
     const float dusk=1-fminf(1,fabsf(elevation)*3);
     p->skyTint=(Splat_Vec4){{eye->sky_tint[0],eye->sky_tint[1],eye->sky_tint[2],.60f*eye->night+.10f*dusk}};
     p->weather=(Splat_Vec4){{eye->rain,eye->clouds,eye->lamp_seconds,eye->lamp_height}};
@@ -2396,7 +2400,7 @@ void splat_render_offscreen(void) {
             [VIEW_u_geometry] = S.native.normal_tex,
             [VIEW_u_surface] = S.native.surface_tex,
             [VIEW_u_lamps] = post_enabled ? S.lamp_tex : (sg_view){0},
-            [VIEW_u_shadow] = live_sun ? shadow_map.surface_tex : S.native.surface_tex,
+            [VIEW_u_shadow] = rp.shadowGrid.v[3] > 0 ? shadow_map.surface_tex : S.native.surface_tex,
             [VIEW_u_snow] = live_sun ? snow_texture : S.native.normal_tex,
             [VIEW_u_half] = post_enabled && post.bloom==0 ? S.native.color_tex : bloom_levels[0].texture,
             [VIEW_u_quarter] = post_enabled && post.bloom==0 ? S.native.color_tex : bloom_levels[1].texture,

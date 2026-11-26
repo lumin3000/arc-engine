@@ -67,6 +67,7 @@ typedef struct Splat_View {
     int transparent;    // 1 = art pixels with no splat are transparent, so the composite lies over the host's frame
     int offset_px[2];   // composite offset in physical pixels (x right, y down), e.g. to undo art-pixel snapping
     float lamp_seconds, lamp_height; // local light animation clock and emitter elevation
+    bool disable_sun_shadows; // keep directional and local lighting when cast shadows are off
 } Splat_View;
 
 typedef enum {
