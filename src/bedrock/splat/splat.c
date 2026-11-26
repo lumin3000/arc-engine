@@ -507,6 +507,17 @@ typedef struct {
 } Splat_Target;
 
 typedef struct {
+    sg_image color, surface;
+    sg_view color_att, color_tex, surface_att, surface_tex;
+    uint32_t drawn;
+} Splat_Layer;
+
+typedef struct {
+    sg_buffer buf;
+    uint32_t first, count;
+} Layer_Range;
+
+typedef struct {
     sg_buffer buf;
     uint32_t count;
     int bone_n;
@@ -533,6 +544,7 @@ typedef struct {
 } Splat_Sorted;
 
 typedef struct {
+    uint32_t soft[SPLAT_LOD_LEVELS];
     uint32_t start[SPLAT_LOD_LEVELS], count[SPLAT_LOD_LEVELS];   // splat ranges per level
     float lo[SPLAT_LOD_LEVELS][3], hi[SPLAT_LOD_LEVELS][3];      // per-level bounds, grown by that level's largest extent
 } Splat_Chunk_Range;
@@ -564,12 +576,17 @@ static struct {
     int lamp_x, lamp_z, lamp_w, lamp_h;
     sg_sampler nearest;
     sg_buffer instances;
-    uint32_t count;
+    uint32_t count, soft_total;
     Splat_View view;
     bool have_view;
     float pal[SPLAT_MAX_PALETTE][4];
     int pal_n;
     Splat_Target samples, native;
+    Splat_Layer layers[2]; // sample grid (reference renderer) and native grid
+    Layer_Range *layer_ranges;
+    int range_count, range_capacity;
+    sg_pipeline_desc layer_desc;
+    sg_pipeline layer_pip, layer_resolve, layer_raw;
     sg_image art;
     sg_view art_att, art_tex;
     int art_w, art_h;
@@ -774,6 +791,18 @@ static void target_make(Splat_Target *t, int w, int h, const char *label) {
 
 static void ensure_targets(int aw, int ah) {
     if (S.art_w == aw && S.art_h == ah) return;
+    for (int i = 0; i < 2; i++) {
+        Splat_Layer *layer = &S.layers[i];
+        if (layer->color.id) {
+            sg_destroy_view(layer->color_tex); sg_destroy_view(layer->color_att);
+            sg_destroy_image(layer->color);
+        }
+        if (layer->surface.id) {
+            sg_destroy_view(layer->surface_tex); sg_destroy_view(layer->surface_att);
+            sg_destroy_image(layer->surface);
+        }
+        *layer = (Splat_Layer){0};
+    }
     target_make(&S.samples, aw * 2, ah * 2, "splat-samples");
     target_make(&S.native, aw, ah, "splat-native");
     if (S.art_w) {
@@ -1044,6 +1073,7 @@ void splat_init(void) {
     };
     if(post_enabled) splat_desc.layout.attrs[ATTR_splat_post_a_material]=(sg_vertex_attr_state){.format=SG_VERTEXFORMAT_FLOAT4,.offset=48};
     S.splat_pip=sg_make_pipeline(&splat_desc);
+    S.layer_desc = splat_desc;
     S.skin_shd = sg_make_shader(post_enabled ? splat_skin_post_shader_desc(sg_query_backend()) : splat_skin_shader_desc(sg_query_backend()));
     S.skin_pip = sg_make_pipeline(&(sg_pipeline_desc){
         .shader = S.skin_shd,
@@ -1147,6 +1177,20 @@ static int cmp_key(const void *a, const void *b) {
     return ia < ib ? -1 : ia > ib;
 }
 
+static bool translucent(float density) {
+    return density > 0.0f && density < 1.0f;
+}
+
+static uint32_t emit_sorted(const float *src, const Sort_Item *items, uint32_t n, float *dst, uint32_t soft) {
+    uint32_t opaque_at = 0, soft_at = n - soft;
+    for (uint32_t i = 0; i < n; i++) {
+        const float *row = src + (size_t)items[i].idx * SPLAT_FLOATS;
+        uint32_t at = soft && translucent(row[3]) ? soft_at++ : opaque_at++;
+        memcpy(dst + (size_t)at * SPLAT_FLOATS, row, SPLAT_FLOATS * sizeof(float));
+    }
+    return soft;
+}
+
 // drops the static cloud, whichever form it has
 static void static_clear(void) {
     if (S.world) {
@@ -1163,7 +1207,7 @@ static void static_clear(void) {
     free(S.chunks);
     S.chunks = NULL;
     S.chunk_n = 0;
-    S.count = 0;
+    S.count = S.soft_total = 0;
     memset(S.lod_splats, 0, sizeof(S.lod_splats));
 }
 
@@ -1171,17 +1215,18 @@ void splat_upload(const Splat_Cloud *c, const float V[16]) {
     if (!S.ready) SPLAT_FATAL("[splat] splat_upload before splat_init\n");
     if (c->count == 0) SPLAT_FATAL("[splat] empty cloud\n");
     // back to front: view-space z ascending (more negative = farther), as cli/render.js sorts
+    uint32_t soft = 0;
     Sort_Item *items = malloc(sizeof(Sort_Item) * c->count);
     for (uint32_t i = 0; i < c->count; i++) {
         const float *d = c->data + (size_t)i * SPLAT_FLOATS;
+        soft += translucent(d[3]);
         items[i].key = V[2] * d[0] + V[6] * d[1] + V[10] * d[2] + V[14];
         items[i].idx = i;
     }
     qsort(items, c->count, sizeof(Sort_Item), cmp_key);
     size_t bytes = (size_t)c->count * SPLAT_FLOATS * 4;
     float *sorted = malloc(bytes);
-    for (uint32_t i = 0; i < c->count; i++)
-        memcpy(sorted + (size_t)i * SPLAT_FLOATS, c->data + (size_t)items[i].idx * SPLAT_FLOATS, SPLAT_FLOATS * 4);
+    emit_sorted(c->data, items, c->count, sorted, soft);
     free(items);
     // a single cloud replaces any chunk world
     static_clear();
@@ -1192,6 +1237,7 @@ void splat_upload(const Splat_Cloud *c, const float V[16]) {
     });
     free(sorted);
     S.count = c->count;
+    S.soft_total = soft;
     S.scene_radius = c->radius;
     splat_set_palette(c->pal, (int)c->pal_n);
 }
@@ -1268,7 +1314,7 @@ static int cmp_cell(const void *a, const void *b) {
 }
 
 // merges `src` (n rows) on cells of `cell`, writes rows to `dst` (capacity n), returns count
-static uint32_t lod_merge(const float *src, uint32_t n, float cell, float *dst) {
+static uint32_t lod_merge(const float *src, uint32_t n, float cell, float *dst, bool static_rows) {
     Cell_Item *it = malloc(sizeof(Cell_Item) * n);
     uint32_t particles = 0, out = 0;
     for (uint32_t i = 0; i < n; i++) {
@@ -1280,6 +1326,7 @@ static uint32_t lod_merge(const float *src, uint32_t n, float cell, float *dst) 
         const int64_t cx = (int64_t)floorf(d[0] / cell) + (1 << 20), cy = (int64_t)floorf(d[1] / cell) + (1 << 20),
                       cz = (int64_t)floorf(d[2] / cell) + (1 << 20);
         it[particles].key = ((uint64_t)cx << 42) | ((uint64_t)cy << 21) | (uint64_t)cz;
+        if (static_rows && translucent(d[3])) it[particles].key |= UINT64_C(1) << 63;
         it[particles++].idx = i;
     }
     n = particles;
@@ -1287,6 +1334,7 @@ static uint32_t lod_merge(const float *src, uint32_t n, float cell, float *dst) 
     for (uint32_t a = 0; a < n;) {
         uint32_t b = a;
         while (b < n && it[b].key == it[a].key) b++;
+        const bool soft = (it[a].key >> 63) != 0;
         double w = 0, m[3] = {0, 0, 0}, col[3] = {0, 0, 0}, al = 0, flame = 0;
         for (uint32_t k = a; k < b; k++) {
             const float *d = src + (size_t)it[k].idx * SPLAT_FLOATS;
@@ -1298,7 +1346,8 @@ static uint32_t lod_merge(const float *src, uint32_t n, float cell, float *dst) 
             col[0] += wk * (pk % 256);
             col[1] += wk * ((pk / 256) % 256);
             col[2] += wk * (pk / 65536);
-            if (d[3] > al) al = d[3];
+            if (soft) al += d[3];
+            else if (d[3] > al) al = d[3];
         }
         for (int q = 0; q < 3; q++) m[q] /= w;
         const float *closest = src + (size_t)it[a].idx * SPLAT_FLOATS;
@@ -1321,16 +1370,16 @@ static uint32_t lod_merge(const float *src, uint32_t n, float cell, float *dst) 
         o[0] = (float)m[0];
         o[1] = (float)m[1];
         o[2] = (float)m[2];
-        o[3] = (float)al;
+        o[3] = (float)(soft ? al / w : al);
         // the cell's own extent bounds the spread a single member contributes
         const double base = (double)cell * cell / 12.0;
-        const double f = LOD_INFLATE / w;
-        o[4] = (float)(c[0] * f + (b - a == 1 ? base : 0));
+        const double f = (soft ? 1.0 : LOD_INFLATE) / w;
+        o[4] = (float)(c[0] * f + (!soft && b - a == 1 ? base : 0));
         o[5] = (float)(c[1] * f);
         o[6] = (float)(c[2] * f);
-        o[8] = (float)(c[3] * f + (b - a == 1 ? base : 0));
+        o[8] = (float)(c[3] * f + (!soft && b - a == 1 ? base : 0));
         o[9] = (float)(c[4] * f);
-        o[10] = (float)(c[5] * f + (b - a == 1 ? base : 0));
+        o[10] = (float)(c[5] * f + (!soft && b - a == 1 ? base : 0));
         const uint32_t r = (uint32_t)lround(col[0] / w), g = (uint32_t)lround(col[1] / w), bl = (uint32_t)lround(col[2] / w);
         o[7] = (float)(r + g * 256 + bl * 65536);
         // Keep the authored material and surface normal of the nearest contributing dab
@@ -1369,7 +1418,7 @@ Splat_Cloud *splat_cloud_merged(const Splat_Cloud *c, float cell) {
             memcpy(part + (size_t)n++ * SPLAT_FLOATS, d, sizeof(float) * SPLAT_FLOATS);
         }
         if (!n) continue;
-        const uint32_t m = lod_merge(part, n, cell, rows + (size_t)out * SPLAT_FLOATS);
+        const uint32_t m = lod_merge(part, n, cell, rows + (size_t)out * SPLAT_FLOATS, !c->bone_n);
         for (uint32_t i = 0; c->bone_n && i < m; i++) {
             float *d = rows + (size_t)(out + i) * SPLAT_FLOATS;
             d[12] = d[13] = (float)b;
@@ -1385,10 +1434,11 @@ Splat_Cloud *splat_cloud_merged(const Splat_Cloud *c, float cell) {
 
 // one level of one chunk: its rows sorted back to front for V into dst, and its bounds grown by
 // the largest splat extent
-static void level_emit(const float *src, uint32_t cnt, const float *V, float *dst, float lo[3], float hi[3],
+static uint32_t level_emit(const float *src, uint32_t cnt, const float *V, float *dst, float lo[3], float hi[3],
                        Sort_Item **items_io, uint32_t *items_cap) {
     for (int a = 0; a < 3; a++) { lo[a] = 1e30f; hi[a] = -1e30f; }
     float ext = 0;
+    uint32_t soft = 0;
     if (cnt > *items_cap) {
         *items_cap = cnt;
         *items_io = realloc(*items_io, sizeof(Sort_Item) * cnt);
@@ -1396,6 +1446,7 @@ static void level_emit(const float *src, uint32_t cnt, const float *V, float *ds
     Sort_Item *items = *items_io;
     for (uint32_t i = 0; i < cnt; i++) {
         const float *d = src + (size_t)i * SPLAT_FLOATS;
+        soft += translucent(d[3]);
         items[i].key = V[2] * d[0] + V[6] * d[1] + V[10] * d[2] + V[14];
         items[i].idx = i;
         for (int a = 0; a < 3; a++) {
@@ -1407,8 +1458,7 @@ static void level_emit(const float *src, uint32_t cnt, const float *V, float *ds
     }
     for (int a = 0; a < 3; a++) { lo[a] -= ext; hi[a] += ext; }
     qsort(items, cnt, sizeof(Sort_Item), cmp_key);
-    for (uint32_t i = 0; i < cnt; i++)
-        memcpy(dst + (size_t)i * SPLAT_FLOATS, src + (size_t)items[i].idx * SPLAT_FLOATS, SPLAT_FLOATS * 4);
+    return emit_sorted(src, items, cnt, dst, soft);
 }
 
 struct Splat_Baked {
@@ -1457,7 +1507,7 @@ Splat_Baked *splat_chunks_bake(Splat_Chunks *ch, const float V[16]) {
             const float *src = lev[k * SPLAT_LOD_LEVELS + l - 1];
             const uint32_t sn = lev_n[k * SPLAT_LOD_LEVELS + l - 1];
             float *dst = malloc((size_t)sn * SPLAT_FLOATS * sizeof(float));
-            const uint32_t dn = lod_merge(src, sn, B->cell0 * (float)(1 << (l - 1)), dst);
+            const uint32_t dn = lod_merge(src, sn, B->cell0 * (float)(1 << (l - 1)), dst, true);
             lev[k * SPLAT_LOD_LEVELS + l] = realloc(dst, (size_t)dn * SPLAT_FLOATS * sizeof(float));
             lev_n[k * SPLAT_LOD_LEVELS + l] = dn;
         }
@@ -1483,7 +1533,7 @@ Splat_Baked *splat_chunks_bake(Splat_Chunks *ch, const float V[16]) {
             const uint32_t cnt = lev_n[k * SPLAT_LOD_LEVELS + l];
             r->start[l] = at;
             r->count[l] = cnt;
-            level_emit(src, cnt, V, all + (size_t)at * SPLAT_FLOATS, r->lo[l], r->hi[l], &items, &items_cap);
+            r->soft[l] = level_emit(src, cnt, V, all + (size_t)at * SPLAT_FLOATS, r->lo[l], r->hi[l], &items, &items_cap);
             at += cnt;
             free(lev[k * SPLAT_LOD_LEVELS + l]);
         }
@@ -1515,6 +1565,7 @@ void splat_baked_upload(Splat_Baked *B, const uint32_t *pal, int pal_n, float ra
         });
     S.chunks = B->chunks;
     S.chunk_n = B->chunk_n;
+    for (int c = 0; c < S.chunk_n; c++) S.soft_total += S.chunks[c].soft[0];
     memcpy(S.lod_splats, B->lod_splats, sizeof(S.lod_splats));
     S.count = (uint32_t)B->placed;
     S.lod_cell0 = B->cell0;
@@ -1553,7 +1604,7 @@ Splat_Chunk_Baked *splat_chunk_bake(float *rows, uint32_t n, const float V[16]) 
     lev_n[0] = n;
     for (int l = 1; l < SPLAT_LOD_LEVELS; l++) {
         lev[l] = malloc((size_t)lev_n[l - 1] * SPLAT_FLOATS * sizeof(float));
-        lev_n[l] = lod_merge(lev[l - 1], lev_n[l - 1], cell0 * (float)(1 << (l - 1)), lev[l]);
+        lev_n[l] = lod_merge(lev[l - 1], lev_n[l - 1], cell0 * (float)(1 << (l - 1)), lev[l], true);
         total += lev_n[l];
     }
     B->bytes = (size_t)total * SPLAT_FLOATS * 4;
@@ -1564,7 +1615,7 @@ Splat_Chunk_Baked *splat_chunk_bake(float *rows, uint32_t n, const float V[16]) 
     for (int l = 0; l < SPLAT_LOD_LEVELS; l++) {
         B->r.start[l] = at;
         B->r.count[l] = lev_n[l];
-        level_emit(lev[l], lev_n[l], V, B->all + (size_t)at * SPLAT_FLOATS, B->r.lo[l], B->r.hi[l], &items, &items_cap);
+        B->r.soft[l] = level_emit(lev[l], lev_n[l], V, B->all + (size_t)at * SPLAT_FLOATS, B->r.lo[l], B->r.hi[l], &items, &items_cap);
         at += lev_n[l];
         free(lev[l]);
     }
@@ -1607,6 +1658,7 @@ void splat_world_set_chunk(int cx, int cz, Splat_Chunk_Baked *B) {
     if (w->live) {
         sg_destroy_buffer(w->buf);
         S.count -= w->placed;
+        S.soft_total -= w->r.soft[0];
         for (int l = 0; l < SPLAT_LOD_LEVELS; l++) S.lod_splats[l] -= w->r.count[l];
         S.world_live--;
         w->live = false;
@@ -1621,6 +1673,7 @@ void splat_world_set_chunk(int cx, int cz, Splat_Chunk_Baked *B) {
         w->placed = B->placed;
         w->live = true;
         S.count += B->placed;
+        S.soft_total += w->r.soft[0];
         for (int l = 0; l < SPLAT_LOD_LEVELS; l++) S.lod_splats[l] += B->r.count[l];
         S.world_live++;
     }
@@ -1969,8 +2022,84 @@ static void prepare_detail_regions(void) {
     for (int k = S.detail_n; k < old_n; k++) target_destroy(&S.details[k].target);
 }
 
+// Keep visible ranges in the same far-to-near order used by the chunk bake.
+static void layer_range(sg_buffer buffer, uint32_t first, uint32_t count) {
+    if (S.range_count == S.range_capacity) {
+        S.range_capacity = S.range_capacity ? 2 * S.range_capacity : 16;
+        S.layer_ranges = realloc(S.layer_ranges, sizeof(*S.layer_ranges) * S.range_capacity);
+        if (!S.layer_ranges) SPLAT_FATAL("[splat] allocating visible translucent ranges\n");
+    }
+    S.layer_ranges[S.range_count++] = (Layer_Range){buffer, first, count};
+}
+
+static sg_pixel_format layer_color_format(void) {
+    return sg_query_pixelformat(SG_PIXELFORMAT_RGBA32F).blend ? SG_PIXELFORMAT_RGBA32F : SG_PIXELFORMAT_RGBA16F;
+}
+
+static void layer_resources(Splat_Layer *layer, const Splat_Target *t) {
+    if (!S.layer_pip.id) {
+        sg_pipeline_desc d = S.layer_desc;
+        d.shader = sg_make_shader(post_enabled ? layer_post_shader_desc(sg_query_backend()) : layer_shader_desc(sg_query_backend()));
+        d.label = "translucent-splats";
+        d.depth.write_enabled = false;
+        d.color_count = post_enabled ? 2 : 1;
+        memset(d.colors, 0, sizeof(d.colors));
+        d.colors[0].pixel_format = layer_color_format();
+        d.colors[0].blend = (sg_blend_state){.enabled=true, .src_factor_rgb=SG_BLENDFACTOR_ONE,
+            .dst_factor_rgb=SG_BLENDFACTOR_ONE_MINUS_SRC_ALPHA, .src_factor_alpha=SG_BLENDFACTOR_ONE,
+            .dst_factor_alpha=SG_BLENDFACTOR_ONE_MINUS_SRC_ALPHA};
+        if (post_enabled) d.colors[1].pixel_format = SG_PIXELFORMAT_RGBA16F;
+        S.layer_pip = sg_make_pipeline(&d);
+        S.layer_resolve = sg_make_pipeline(&(sg_pipeline_desc){
+            .shader=sg_make_shader(post_enabled ? resolve_layer_post_shader_desc(sg_query_backend()) : resolve_layer_shader_desc(sg_query_backend())),
+            .primitive_type=SG_PRIMITIVETYPE_TRIANGLE_STRIP, .depth.pixel_format=SG_PIXELFORMAT_NONE,
+            .colors[0].pixel_format=SG_PIXELFORMAT_RGBA8, .sample_count=1, .label="translucent-resolve"});
+    }
+    if (!layer->color.id) {
+        sg_image_desc image = {.width=t->w,.height=t->h,.usage.color_attachment=true,
+            .pixel_format=layer_color_format(),.sample_count=1,.label="translucent-color"};
+        layer->color = sg_make_image(&image);
+        layer->color_att = sg_make_view(&(sg_view_desc){.color_attachment.image=layer->color});
+        layer->color_tex = sg_make_view(&(sg_view_desc){.texture.image=layer->color});
+        if (post_enabled) {
+            image.label="translucent-surface";
+            image.pixel_format=SG_PIXELFORMAT_RGBA16F;
+            layer->surface=sg_make_image(&image);
+            layer->surface_att=sg_make_view(&(sg_view_desc){.color_attachment.image=layer->surface});
+            layer->surface_tex=sg_make_view(&(sg_view_desc){.texture.image=layer->surface});
+        }
+    }
+}
+
+static void draw_layer(Splat_Layer *layer, const Splat_Target *t, const vs_splat_params_t *p, const fs_splat_params_t *fp) {
+    layer_resources(layer, t);
+    sg_begin_pass(&(sg_pass){
+        .attachments={.colors={layer->color_att,layer->surface_att},.depth_stencil=t->zbuf_att},
+        .action={.colors={{.load_action=SG_LOADACTION_CLEAR,.clear_value={0,0,0,0}},
+                          {.load_action=SG_LOADACTION_CLEAR,.clear_value={0,0,0,0}}},
+                 .depth={.load_action=SG_LOADACTION_LOAD,.store_action=SG_STOREACTION_STORE}},
+        .label="translucent-layer"});
+    sg_apply_pipeline(S.layer_pip);
+    sg_apply_uniforms(UB_vs_splat_params,&(sg_range){p,sizeof *p});
+    sg_apply_uniforms(UB_fs_splat_params,&(sg_range){fp,sizeof *fp});
+    for (int i=0; i<S.range_count; i++) {
+        const Layer_Range *r=&S.layer_ranges[i];
+        sg_apply_bindings(&(sg_bindings){.vertex_buffers[0]=r->buf,
+            .vertex_buffer_offsets[0]=(int)(r->first*SPLAT_FLOATS*sizeof(float)),
+            .views[VIEW_lamp_cells]=S.lamp_tex,.samplers[SMP_lamp_smp]=S.nearest});
+        sg_draw(0,4,(int)r->count);
+        layer->drawn += r->count;
+    }
+    sg_end_pass();
+}
+
 static void draw_splats(const Splat_Target *t, const Splat_Detail *detail, const Splat_View *v) {
     const bool casting=(t==&shadow_map);
+    // The CPU reference exposes raw samples. The post-processed world needs only the native layer.
+    Splat_Layer *layer = !detail && !casting && (t == &S.native || !post_enabled)
+                        ? &S.layers[t == &S.native] : NULL;
+    if (layer) layer->drawn = 0;
+    S.range_count = 0;
     vs_splat_params_t p;
     p.lampOrigin = (Splat_Vec4){{(float)S.lamp_x, (float)S.lamp_z, 0, 0}};
     p.lampFrame=(Splat_Vec4){{live_sun?0.0f:(float)S.lamp_w,(float)S.lamp_h,v->lamp_seconds,v->lamp_height}};
@@ -2007,7 +2136,7 @@ static void draw_splats(const Splat_Target *t, const Splat_Detail *detail, const
             .colors[2] = {.load_action = SG_LOADACTION_CLEAR, .clear_value = {0,0,0,0}},
             // the art grid's depth outlives the pass: the composite tests what it lays over the picture against it
             .depth = {.load_action = SG_LOADACTION_CLEAR, .clear_value = 1.0f,
-                      .store_action = t == &S.native ? SG_STOREACTION_STORE : SG_STOREACTION_DONTCARE},
+                      .store_action = (t == &S.native || (layer && S.soft_total)) ? SG_STOREACTION_STORE : SG_STOREACTION_DONTCARE},
         },
         .attachments = {.colors = {t->color_att, t->depth_att, t->normal_att,t->surface_att}, .depth_stencil = t->zbuf_att},
         .label = "splat-pass",
@@ -2020,8 +2149,10 @@ static void draw_splats(const Splat_Target *t, const Splat_Detail *detail, const
         sg_apply_uniforms(UB_fs_splat_params, &SG_RANGE(fp));
         if (!S.chunks && !S.world) {
             sg_apply_bindings(&(sg_bindings){.vertex_buffers[0] = S.instances,.views[VIEW_lamp_cells]=S.lamp_tex,.samplers[SMP_lamp_smp]=S.nearest});
-            sg_draw(0, 4, (int)S.count);
-            S.splats_drawn = S.count;
+            const uint32_t solid = S.count - S.soft_total;
+            if (solid) sg_draw(0, 4, (int)solid);
+            if (layer && S.soft_total) layer_range(S.instances, solid, S.soft_total);
+            S.splats_drawn = solid;
         } else {
             // coarsest level whose merge cell is no larger than one pixel of this target
             const float px_world = (float)(1.0 / focal);
@@ -2038,14 +2169,18 @@ static void draw_splats(const Splat_Target *t, const Splat_Detail *detail, const
                 if (w && !w->live) continue;
                 const Splat_Chunk_Range *r = w ? &w->r : &S.chunks[c];
                 if (!r->count[lvl] || !box_visible(r->lo[lvl], r->hi[lvl], v->view, focal, cx, cy, t->w, t->h)) continue;
+                uint32_t solid = r->count[lvl] - r->soft[lvl];
+                if (layer && r->soft[lvl])
+                    layer_range(w ? w->buf : S.instances, r->start[lvl] + solid, r->soft[lvl]);
+                if (!solid) continue;
                 sg_apply_bindings(&(sg_bindings){
                     .views[VIEW_lamp_cells]=S.lamp_tex,.samplers[SMP_lamp_smp]=S.nearest,
                     .vertex_buffers[0] = w ? w->buf : S.instances,
                     .vertex_buffer_offsets[0] = (int)((size_t)r->start[lvl] * SPLAT_FLOATS * 4),
                 });
-                sg_draw(0, 4, (int)r->count[lvl]);
+                sg_draw(0, 4, (int)solid);
                 drawn++;
-                sd += r->count[lvl];
+                sd += solid;
             }
             S.chunks_drawn = drawn;
             S.splats_drawn = sd;
@@ -2112,6 +2247,14 @@ static void draw_splats(const Splat_Target *t, const Splat_Detail *detail, const
         }
     }
     sg_end_pass();
+    if (S.range_count) {
+        p.zr.v[2] = p.zr.v[3] = 0;
+        fp.mode = (Splat_Vec4){{0}};
+        fp.tint = (Splat_Vec4){{0}};
+        draw_layer(layer, t, &p, &fp);
+        S.pass_splats[t == &S.native] += layer->drawn;
+        S.splats_drawn += layer->drawn;
+    }
 }
 
 static void blur_highlights(const vs_quad_params_t *quad, const int lattice[2]) {
@@ -2209,8 +2352,9 @@ void splat_render_offscreen(void) {
         .attachments = {.colors[0] = S.art_att},
         .label = "splat-resolve-pass",
     });
-    sg_apply_pipeline(S.resolve_pip);
-    sg_apply_bindings(&(sg_bindings){
+    const Splat_Layer *layer = &S.layers[1];
+    sg_apply_pipeline(layer->drawn ? S.layer_resolve : S.resolve_pip);
+    sg_bindings resolve_bindings = {
         .views = {
             [VIEW_u_scene] = S.samples.color_tex,
             [VIEW_u_depth] = S.samples.depth_tex,
@@ -2225,7 +2369,13 @@ void splat_render_offscreen(void) {
             [VIEW_u_quarter] = post_enabled && post.bloom==0 ? S.native.color_tex : bloom_levels[1].texture,
         },
         .samplers[SMP_u_smp] = S.nearest,
-    });
+    };
+    if (layer->drawn) {
+        resolve_bindings.views[VIEW_u_layer] = layer->color_tex;
+        if (post_enabled) resolve_bindings.views[VIEW_u_layer_surface] = layer->surface_tex;
+        else resolve_bindings.views[VIEW_u_sample_layer] = S.layers[0].color_tex;
+    }
+    sg_apply_bindings(&resolve_bindings);
     sg_apply_uniforms(UB_vs_quad_params, &SG_RANGE(qp));
     sg_apply_uniforms(UB_fs_resolve_params, &SG_RANGE(rp));
     sg_draw(0, 4, 1);
@@ -2298,6 +2448,20 @@ void splat_composite(Splat_Show show) {
         bp.occ_info = (Splat_Vec4){{(float)S.occ_n, (float)S.art_h, sg_query_features().origin_top_left ? 1.0f : 0.0f, (float)S.samples.h}};
     }
     sg_apply_viewport(S.view.offset_px[0], S.view.offset_px[1], tw * k, th * k, true);
+    const bool sample_raw = show == SPLAT_SHOW_SAMPLES;
+    const Splat_Layer *layer = &S.layers[!sample_raw];
+    if ((raw || sample_raw || show == SPLAT_SHOW_NATIVE) && layer->drawn) {
+        if (!S.layer_raw.id) S.layer_raw = sg_make_pipeline(&(sg_pipeline_desc){
+            .shader=sg_make_shader(layer_raw_shader_desc(sg_query_backend())),
+            .primitive_type=SG_PRIMITIVETYPE_TRIANGLE_STRIP,.label="translucent-raw"});
+        sg_apply_pipeline(S.layer_raw);
+        sg_apply_bindings(&(sg_bindings){.views[VIEW_u_raw_base]=tex,.views[VIEW_u_raw_layer]=layer->color_tex,
+            .samplers[SMP_u_raw_smp]=S.nearest});
+        sg_apply_uniforms(UB_vs_quad_params,&SG_RANGE(qp));
+        sg_draw(0,4,1);
+        sg_apply_viewport(0,0,sw,sh,true);
+        return;
+    }
     if (show >= SPLAT_SHOW_DEPTH && show <= SPLAT_SHOW_MATERIAL) {
         if (show >= SPLAT_SHOW_GEOMETRY && !post_enabled)
             SPLAT_FATAL("[splat] surface diagnostics require post-processing\n");
@@ -2391,5 +2555,12 @@ Splat_Stats splat_stats(void) {
         for(int i=0;i<2;i++) st.target_bytes+=(uint64_t)bloom_levels[i].width*bloom_levels[i].height*4;
     }
     if(live_sun) st.target_bytes+=(uint64_t)shadow_map.w*shadow_map.h*24+(uint64_t)snow_width*snow_height;
+    st.translucent_drawn = S.layers[1].drawn;
+    st.translucent_active = st.translucent_drawn > 0;
+    for (int i=0;i<2;i++) {
+        const Splat_Target *t = i ? &S.native : &S.samples;
+        if (S.layers[i].color.id) st.target_bytes += (uint64_t)t->w*t->h*(layer_color_format()==SG_PIXELFORMAT_RGBA32F ? 16 : 8);
+        if (S.layers[i].surface.id) st.target_bytes += (uint64_t)t->w*t->h*8;
+    }
     return st;
 }

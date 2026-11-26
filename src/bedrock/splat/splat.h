@@ -84,6 +84,8 @@ typedef enum {
 
 typedef struct Splat_Stats {
     uint32_t splats;
+    uint32_t translucent_drawn;
+    bool translucent_active;
     uint32_t skinned_splats;  // drawn per frame (instances x model splats)
     int skin_instances;
     int chunks, chunks_drawn;       // static chunks in the world / drawn last frame

@@ -311,10 +311,16 @@ in float v_dn;
 flat in vec4 v_receiver;
 #endif
 layout(location=0) out vec4 frag_color;
+#ifdef SOFT_LAYER
+#ifdef ART_POST
+layout(location=1) out vec4 soft_surface;
+#endif
+#else
 layout(location=1) out vec4 frag_depth;
 #ifdef ART_POST
 layout(location=2) out vec4 frag_geometry;
 layout(location=3) out vec4 frag_surface;
+#endif
 #endif
 
 void main() {
@@ -336,6 +342,12 @@ void main() {
         if (a < 0.5) discard;
         a = 1.0;
     }
+#ifdef SOFT_LAYER
+    frag_color = vec4(min(v_col.rgb, vec3(1.0)) * a, a);
+#ifdef ART_POST
+    soft_surface = vec4(v_receiver.xy, 2.0 * v_dn - 1.0, v_receiver.w);
+#endif
+#else
     #ifdef ART_POST
     frag_geometry=vec4(0);
     frag_surface=vec4(v_receiver.xy,2.0*v_dn-1.0,v_receiver.w);
@@ -344,6 +356,7 @@ void main() {
     // .g = own palette number in steps of 8/255, .b = 1 for an own palette: blended like the depth, so
     // .b is the share of the pixel that splats with an own palette drew and .g / .b their palette
     frag_depth = vec4(v_dn, (mode.y*8.0+(mode.y>0.0 ? 3.0*v_lit : 0.0))/255.0, mode.y > 0.0 ? 1.0 : 0.0, solid ? a : 0.0);
+#endif
 }
 @end
 @fs fs_splat
@@ -355,6 +368,18 @@ void main() {
 
 @include_block body_splat
 @end
+
+@fs fs_layer
+#define SOFT_LAYER 1
+@include_block body_splat
+@end
+@fs fs_layer_post
+#define SOFT_LAYER 1
+#define ART_POST 1
+@include_block body_splat
+@end
+@program layer vs_splat fs_layer
+@program layer_post vs_splat_post fs_layer_post
 
 @program splat vs_splat fs_splat
 @program splat_post vs_splat_post fs_splat_post
@@ -650,6 +675,17 @@ layout(binding=8) uniform texture2D u_surface;
 layout(binding=9) uniform texture2D u_shadow;
 layout(binding=10) uniform texture2D u_snow;
 #endif
+#ifdef SOFT_LAYER
+@image_sample_type u_layer unfilterable_float
+layout(binding=11) uniform texture2D u_layer;
+#ifndef ART_POST
+@image_sample_type u_sample_layer unfilterable_float
+layout(binding=12) uniform texture2D u_sample_layer;
+#else
+@image_sample_type u_layer_surface unfilterable_float
+layout(binding=12) uniform texture2D u_layer_surface;
+#endif
+#endif
 @sampler_type u_smp nonfiltering
 layout(binding=0) uniform sampler u_smp;
 in vec2 v_uv;
@@ -780,6 +816,10 @@ void main() {
     for (int i = 0; i < 4; i++) {
         ivec2 q = stor(clampS(p * 2 + ivec2(i & 1, i >> 1)), size.w);
         samples[i] = texelFetch(sampler2D(u_scene, u_smp), q, 0).rgb;
+#if defined(SOFT_LAYER) && !defined(ART_POST)
+        vec4 sample_layer = texelFetch(sampler2D(u_sample_layer,u_smp),q,0);
+        samples[i] = floor((sample_layer.rgb + samples[i]*(1.0-sample_layer.a))*255.0+.5)/255.0;
+#endif
         vec4 dq = texelFetch(sampler2D(u_depth, u_smp), q, 0);
         solid[i] = dq.r < 0.995;
         owns[i] = ownOf(dq);
@@ -795,6 +835,13 @@ void main() {
         if (n >= 2) k = owns[i];
     }
     vec3 native = texelFetch(sampler2D(u_native, u_smp), stor(p, size.y), 0).rgb;
+#ifdef SOFT_LAYER
+    vec4 layer = texelFetch(sampler2D(u_layer, u_smp), fp, 0);
+#ifndef ART_POST
+    // The reference rounds the composite to RGB8 once before palette voting.
+    native = floor((layer.rgb + native * (1.0 - layer.a)) * 255.0 + 0.5) / 255.0;
+#endif
+#endif
     ivec2 dp = p + ivec2(phase.xy);
     float noise = ((bayer((dp.x & 3) + ((dp.y & 3) << 2)) + 0.5) / 16.0 - 0.5) * (k == 0 ? opts.y : own[k].y);
 #ifdef ART_POST
@@ -835,6 +882,13 @@ void main() {
     }
 #ifdef ART_POST
     if(reconstruct.w>.5 && !clear) c=daylightColor(c,k,p,surface);
+#ifdef SOFT_LAYER
+    if (layer.a > 0.0) {
+        vec3 ink = layer.rgb / layer.a;
+        if (reconstruct.w > .5) ink = daylightColor(ink, 0, p, texelFetch(sampler2D(u_layer_surface,u_smp),fp,0));
+        c = pixelMapped(0,pixelNearest(clamp(mix(c,ink,layer.a) + noise,0.0,1.0),false,0));
+    }
+#endif
     vec4 center=texelFetch(sampler2D(u_geometry,u_smp),fp,0);
     if((effect.x>0.0 || effect.y>0.0) && center.b+center.a>0.0) {
         vec2 n=center.rg*2.0-1.0;
@@ -864,7 +918,11 @@ void main() {
     }
     c=mix(c,c*vec3(1.035,1.005,.975)+vec3(.006,.001,.003),effect.w);
 #endif
+#ifdef SOFT_LAYER
+    frag_color = vec4(c, clear ? layer.a : 1.0);
+#else
     frag_color = vec4(c, clear ? 0.0 : 1.0);
+#endif
 }
 @end
 @fs fs_resolve
@@ -874,6 +932,36 @@ void main() {
 #define ART_POST 1
 @include_block body_resolve
 @end
+
+@fs fs_resolve_layer
+#define SOFT_LAYER 1
+@include_block body_resolve
+@end
+@fs fs_resolve_layer_post
+#define SOFT_LAYER 1
+#define ART_POST 1
+@include_block body_resolve
+@end
+@program resolve_layer vs_quad fs_resolve_layer
+@program resolve_layer_post vs_quad fs_resolve_layer_post
+
+// Raw diagnostic output in the same sampling grid as the CPU reference.
+@fs fs_layer_raw
+@image_sample_type u_raw_base unfilterable_float
+layout(binding=0) uniform texture2D u_raw_base;
+@image_sample_type u_raw_layer unfilterable_float
+layout(binding=1) uniform texture2D u_raw_layer;
+@sampler_type u_raw_smp nonfiltering
+layout(binding=0) uniform sampler u_raw_smp;
+in vec2 v_uv;
+out vec4 frag_color;
+void main() {
+    vec4 base = texture(sampler2D(u_raw_base,u_raw_smp),v_uv);
+    vec4 layer = texture(sampler2D(u_raw_layer,u_raw_smp),v_uv);
+    frag_color = vec4(layer.rgb + base.rgb * (1.0 - layer.a), 1.0);
+}
+@end
+@program layer_raw vs_quad fs_layer_raw
 
 @program resolve vs_quad fs_resolve
 @program resolve_post vs_quad fs_resolve_post
