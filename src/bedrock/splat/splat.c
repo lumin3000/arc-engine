@@ -712,19 +712,6 @@ void splat_snow_texture(const uint8_t *depth,int w,int h) {
     }
     sg_update_image(snow_image,&(sg_image_data){.mip_levels[0]={depth,(size_t)w*h}});
 }
-static sg_image occlusion_image;
-static sg_view occlusion_texture;
-static int occlusion_width,occlusion_height;
-void splat_occlusion_grid(const float *heights,int w,int h) {
-    if(!live_sun) return;
-    if(w!=occlusion_width || h!=occlusion_height){
-        if(occlusion_image.id){sg_destroy_view(occlusion_texture);sg_destroy_image(occlusion_image);}
-        occlusion_image=sg_make_image(&(sg_image_desc){.width=w,.height=h,.pixel_format=SG_PIXELFORMAT_R32F,
-            .usage.stream_update=true,.label="occlusion-columns"});
-        occlusion_texture=sg_make_view(&(sg_view_desc){.texture.image=occlusion_image});occlusion_width=w;occlusion_height=h;
-    }
-    sg_update_image(occlusion_image,&(sg_image_data){.mip_levels[0]={heights,sizeof(float)*(size_t)w*h}});
-}
 static Splat_Post post;
 typedef struct {
     sg_image image;
@@ -1116,8 +1103,6 @@ void splat_init(void) {
     if(live_sun){
         const uint8_t bare=0;
         splat_snow_texture(&bare,1,1);
-        const float empty=-1e3f;
-        splat_occlusion_grid(&empty,1,1);
     }
     bone_image_make(256);
     S.bone_data = calloc((size_t)SPLAT_MAX_SKIN_INSTANCES * SPLAT_MAX_BONES * 12, sizeof(float));
@@ -2380,7 +2365,6 @@ void splat_render_offscreen(void) {
     rp.phase = (Splat_Vec4){{(float)S.view.phase_x, (float)S.view.phase_y,
                              S.view.outline_step / (2.0f * S.view.radius), S.view.transparent ? 1.0f : 0.0f}};
     for (int k = 1; k <= S.own_n; k++) rp.own[k] = (Splat_Vec4){{S.own_opt[k][0], S.own_opt[k][1], 0, 0}};
-    if (live_sun) rp.occlusion = (Splat_Vec4){{S.view.foot_line_px, S.view.edge_jitter_px, 0, 0}};
     vs_quad_params_t qp = {.quad = {{flip, 0, 0, 0}}};
     if (post_enabled) {
         float art_world=2.0f*S.view.ortho_half_h/S.art_h;
@@ -2414,7 +2398,6 @@ void splat_render_offscreen(void) {
             [VIEW_u_lamps] = post_enabled ? S.lamp_tex : (sg_view){0},
             [VIEW_u_shadow] = live_sun ? shadow_map.surface_tex : S.native.surface_tex,
             [VIEW_u_snow] = live_sun ? snow_texture : S.native.normal_tex,
-            [VIEW_u_occlusion] = live_sun ? occlusion_texture : S.native.surface_tex,
             [VIEW_u_half] = post_enabled && post.bloom==0 ? S.native.color_tex : bloom_levels[0].texture,
             [VIEW_u_quarter] = post_enabled && post.bloom==0 ? S.native.color_tex : bloom_levels[1].texture,
         },
@@ -2613,7 +2596,7 @@ Splat_Stats splat_stats(void) {
         for(int i=0;i<S.detail_n;i++) st.target_bytes+=(uint64_t)S.details[i].target.w*S.details[i].target.h*12;
         for(int i=0;i<2;i++) st.target_bytes+=(uint64_t)bloom_levels[i].width*bloom_levels[i].height*4;
     }
-    if(live_sun) st.target_bytes+=(uint64_t)shadow_map.w*shadow_map.h*24+(uint64_t)snow_width*snow_height+4ull*occlusion_width*occlusion_height;
+    if(live_sun) st.target_bytes+=(uint64_t)shadow_map.w*shadow_map.h*24+(uint64_t)snow_width*snow_height;
     st.translucent_drawn = S.layers[1].drawn;
     st.translucent_active = st.translucent_drawn > 0;
     for (int i=0;i<2;i++) {

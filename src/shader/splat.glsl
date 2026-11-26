@@ -727,7 +727,6 @@ layout(binding=1) uniform fs_resolve_params {
     vec4 depth_scale; // normalised depth per unit
     vec4 bloom_grid;  // x, y = offset (0..3) of the world-anchored bloom blocks in native pixels
     vec4 own[16]; // own palette k (1..15): x = size, y = dither
-    vec4 occlusion; // x = foot line width, y = top edge jitter, both in art pixels (0 = off)
 };
 @image_sample_type u_scene unfilterable_float
 layout(binding=0) uniform texture2D u_scene;
@@ -749,8 +748,6 @@ layout(binding=8) uniform texture2D u_surface;
 @image_sample_type u_shadow unfilterable_float
 layout(binding=9) uniform texture2D u_shadow;
 layout(binding=10) uniform texture2D u_snow;
-@image_sample_type u_occlusion unfilterable_float
-layout(binding=13) uniform texture2D u_occlusion;
 #endif
 #ifdef SOFT_LAYER
 @image_sample_type u_layer unfilterable_float
@@ -793,37 +790,6 @@ int pixelNearest(vec3 c, bool solid, int k) {
 float sunLevel(vec3 n,float visibility){
     float daylight=sunVector.w;
     return .13+.23*(.5+.5*n.y)+.69*daylight*visibility*max(dot(n,sunVector.xyz),0.0);
-}
-float columnTop(ivec2 q){
-    ivec2 extent=textureSize(sampler2D(u_occlusion,u_smp),0);
-    if(any(lessThan(q,ivec2(0))) || any(greaterThanEqual(q,extent))) return -1e3;
-    return texelFetch(sampler2D(u_occlusion,u_smp),q,0).r;
-}
-// Horizontal distance from p to the nearest neighbouring column whose top is above (taller) or below (lower) `level`.
-float columnGap(vec3 p,float level,bool taller){
-    ivec2 cell=ivec2(floor(p.xz));
-    float best=1e3;
-    for(int dz=-1;dz<=1;dz++) for(int dx=-1;dx<=1;dx++){
-        if(dx==0 && dz==0) continue;
-        ivec2 q=cell+ivec2(dx,dz);
-        float top=columnTop(q);
-        if(taller ? top<=level : top>=level) continue;
-        vec2 lo=vec2(q);
-        best=min(best,length(max(max(lo-p.xz,p.xz-lo-1.0),vec2(0))));
-    }
-    return best;
-}
-float worldHash(vec3 p){
-    p=fract(p*.1031);
-    p+=dot(p,p.zyx+31.32);
-    return fract((p.x+p.y)*p.z);
-}
-float worldNoise(vec3 p){
-    vec3 i=floor(p),f=fract(p);
-    f=f*f*(3.0-2.0*f);
-    float a=mix(mix(worldHash(i),worldHash(i+vec3(1,0,0)),f.x),mix(worldHash(i+vec3(0,1,0)),worldHash(i+vec3(1,1,0)),f.x),f.y);
-    float b=mix(mix(worldHash(i+vec3(0,0,1)),worldHash(i+vec3(1,0,1)),f.x),mix(worldHash(i+vec3(0,1,1)),worldHash(i+vec3(1,1,1)),f.x),f.y);
-    return mix(a,b,f.z);
 }
 vec3 fragmentLamps(vec3 world,vec3 normal){
     ivec2 cell=ivec2(floor(world.xz))-ivec2(lightRect.xy);
@@ -886,27 +852,9 @@ vec3 daylightColor(vec3 base,int ownPalette,ivec2 pixel,vec4 surface){
     float stop=packedStop>.5 ? packedStop-1.0 : row.w;
     if(surface.w>=2.0) level+=(stop-1.0)/3.0;
     int stepIndex=int(clamp(floor(level*3.0),0.0,2.0));
-    float edgeShade=1.0;
-    if(occlusion.x>0.0 || occlusion.y>0.0){
-        // Widths in art pixels: reconstruct.x is the world width of one. The noise runs two pixels a cycle along
-        // the ground, so a line steps by a pixel here and there instead of running ruler-straight.
-        float art=reconstruct.x;
-        float jag=worldNoise(vec3(world.x,0,world.z)/(2.0*art));
-        float own=columnTop(ivec2(floor(world.xz)));
-        if(n.y>.8 && own<.3 && world.y<own+.08)
-            edgeShade=columnGap(world,own+.3,true)/art<occlusion.x*(.5+jag) ? .5 : 1.0;
-        else if(n.y>.8 && own>=.3 && abs(world.y-own)<.08 && columnGap(world,own-.3,false)/art<occlusion.y*jag)
-            edgeShade=.8;
-        else if(abs(n.y)<.3){
-            float top=columnTop(ivec2(floor(world.xz-n.xz*.02)));
-            float below=(top-world.y)/art;
-            if(top>=.3 && below>=0.0 && below<occlusion.y*jag) edgeShade=1.18;
-        }
-    }
     vec3 col;
     if(ownPalette==0) col=pixelMapped(0,int(ramp[stepIndex]+.5));
     else col=pixelMapped(ownPalette,pixelNearest(base*(.67+.53*level),false,ownPalette));
-    if(edgeShade!=1.0) col=pixelMapped(0,pixelNearest(col*edgeShade,false,0));
     ivec2 snowCell=ivec2(floor(world.xz)),extent=textureSize(sampler2D(u_snow,u_smp),0);
     if(all(greaterThanEqual(snowCell,ivec2(0)))&&all(lessThan(snowCell,extent))){
         float depth=texelFetch(sampler2D(u_snow,u_smp),snowCell,0).r;
