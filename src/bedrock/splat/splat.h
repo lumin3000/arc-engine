@@ -159,7 +159,10 @@ Splat_Cloud *splat_cloud_from_portrait(const uint8_t *const views[4], int img_w,
                                     const uint32_t *pal, int pal_n);
 
 // Configure once, before splat_init, to keep the baseline two-attachment path intact.
-typedef struct { float outline, ridge, bloom, grade, dither; } Splat_Post;
+// The last four are an optional finish: quantize_levels (0 = off, else steps a channel) and its
+// ordered dither act on the finished picture; smooth_light (1) blends between ramp stops;
+// surface_noise scales lit surfaces by world-space value noise.
+typedef struct { float outline, ridge, bloom, grade, dither, quantize_levels, quantize_dither, smooth_light, surface_noise; } Splat_Post;
 void splat_configure_post(Splat_Post settings);
 bool splat_post_enabled(void);
 void splat_enable_sun(const uint8_t ramp_indices[64][3]);

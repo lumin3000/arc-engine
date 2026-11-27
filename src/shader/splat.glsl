@@ -732,6 +732,7 @@ layout(binding=1) uniform fs_resolve_params {
     vec4 depth_scale; // normalised depth per unit
     vec4 bloom_grid;  // x, y = offset (0..3) of the world-anchored bloom blocks in native pixels
     vec4 own[16]; // own palette k (1..15): x = size, y = dither
+    vec4 finish;  // x = quantise steps a channel (0 = off), y = its dither, z = 1: continuous ramp light, w = surface noise
 };
 @image_sample_type u_scene unfilterable_float
 layout(binding=0) uniform texture2D u_scene;
@@ -790,6 +791,13 @@ int pixelNearest(vec3 c, bool solid, int k) {
     return best;
 }
 #ifdef ART_POST
+// World-space value noise from the Noxe pixel engine materials (MIT).
+float grainHash(vec3 p){ p=fract(p*.3183099+.1); p*=17.0; return fract(p.x*p.y*p.z*(p.x+p.y+p.z)); }
+float grainNoise(vec3 x){
+    vec3 i=floor(x),f=fract(x); f=f*f*(3.0-2.0*f);
+    return mix(mix(mix(grainHash(i),grainHash(i+vec3(1,0,0)),f.x),mix(grainHash(i+vec3(0,1,0)),grainHash(i+vec3(1,1,0)),f.x),f.y),
+               mix(mix(grainHash(i+vec3(0,0,1)),grainHash(i+vec3(1,0,1)),f.x),mix(grainHash(i+vec3(0,1,1)),grainHash(i+vec3(1,1,1)),f.x),f.y),f.z);
+}
 // A host port of KIT.light.glsl (Ink Studio, MIT). The ramp contains actual
 // world palette indices. Receivers and casters use the same light-space view.
 float sunLevel(vec3 n,float visibility){
@@ -863,8 +871,16 @@ vec3 daylightColor(vec3 base,int ownPalette,ivec2 pixel,vec4 surface){
     if(surface.w>=2.0) level+=(stop-1.0)/3.0;
     int stepIndex=int(clamp(floor(level*3.0),0.0,2.0));
     vec3 col;
-    if(ownPalette==0) col=pixelMapped(0,int(ramp[stepIndex]+.5));
+    if(finish.z>.5){
+        // Each stop is centred on its band, so the blend passes through the stepped colours.
+        float stops=clamp(level*3.0-.5,0.0,2.0);
+        int low=int(floor(stops));
+        if(ownPalette==0) col=mix(pixelMapped(0,int(ramp[low]+.5)),pixelMapped(0,int(ramp[min(low+1,2)]+.5)),fract(stops));
+        else col=base*(.67+.53*level);
+    }
+    else if(ownPalette==0) col=pixelMapped(0,int(ramp[stepIndex]+.5));
     else col=pixelMapped(ownPalette,pixelNearest(base*(.67+.53*level),false,ownPalette));
+    if(finish.w>0.0) col*=1.0+(.6*grainNoise(world*2.0)+.4*grainNoise(world*5.8+7.3)-.5)*finish.w;
     ivec2 snowCell=ivec2(floor(world.xz)),extent=textureSize(sampler2D(u_snow,u_smp),0);
     if(all(greaterThanEqual(snowCell,ivec2(0)))&&all(lessThan(snowCell,extent))){
         float depth=texelFetch(sampler2D(u_snow,u_smp),snowCell,0).r;
@@ -1010,6 +1026,11 @@ void main() {
         c+=effect.z*(.35*h+.65*q);
     }
     c=mix(c,c*vec3(1.035,1.005,.975)+vec3(.006,.001,.003),effect.w);
+    if(finish.x>1.5 && !clear){
+        float steps=finish.x-1.0;
+        float threshold=(bayer((dp.x & 3) + ((dp.y & 3) << 2)) + .5) / 16.0;
+        c=floor(clamp(c,0.0,1.0)*steps+.5+(threshold-.5)*finish.y)/steps;
+    }
 #endif
 #ifdef SOFT_LAYER
     frag_color = vec4(c, clear ? layer.a : 1.0);

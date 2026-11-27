@@ -2378,6 +2378,7 @@ void splat_render_offscreen(void) {
         float art_world=2.0f*S.view.ortho_half_h/S.art_h;
         float fade=fminf(1.0f,.045f/art_world);
         rp.effect=(Splat_Vec4){{post.outline*fade,post.ridge*fade,post.bloom,post.grade}};
+        rp.finish=(Splat_Vec4){{post.quantize_levels,post.quantize_dither,post.smooth_light,post.surface_noise}};
         rp.depth_scale.v[0]=1.0f/(2.0f*S.view.radius);
         rp.opts.v[1]*=post.dither;
         for (int k=1;k<=S.own_n;k++) rp.own[k].v[1]*=post.dither;
