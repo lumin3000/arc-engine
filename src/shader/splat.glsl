@@ -733,6 +733,7 @@ layout(binding=1) uniform fs_resolve_params {
     vec4 bloom_grid;  // x, y = offset (0..3) of the world-anchored bloom blocks in native pixels
     vec4 own[16]; // own palette k (1..15): x = size, y = dither
     vec4 finish;  // x = quantise steps a channel (0 = off), y = its dither, z = 1: continuous ramp light, w = surface noise
+    vec4 grain;   // x = period of the coarse noise octave in art pixels (0 = fixed world scale)
 };
 @image_sample_type u_scene unfilterable_float
 layout(binding=0) uniform texture2D u_scene;
@@ -880,7 +881,11 @@ vec3 daylightColor(vec3 base,int ownPalette,ivec2 pixel,vec4 surface){
     }
     else if(ownPalette==0) col=pixelMapped(0,int(ramp[stepIndex]+.5));
     else col=pixelMapped(ownPalette,pixelNearest(base*(.67+.53*level),false,ownPalette));
-    if(finish.w>0.0) col*=1.0+(.6*grainNoise(world*2.0)+.4*grainNoise(world*5.8+7.3)-.5)*finish.w;
+    if(finish.w>0.0){
+        // A power-of-two scale keeps the pattern fixed to the world between zoom octaves.
+        float scale=grain.x>0.0 ? exp2(floor(log2(.5/(reconstruct.x*grain.x))+.5)) : 1.0;
+        col*=1.0+(.6*grainNoise(world*2.0*scale)+.4*grainNoise(world*5.8*scale+7.3)-.5)*finish.w;
+    }
     ivec2 snowCell=ivec2(floor(world.xz)),extent=textureSize(sampler2D(u_snow,u_smp),0);
     if(all(greaterThanEqual(snowCell,ivec2(0)))&&all(lessThan(snowCell,extent))){
         float depth=texelFetch(sampler2D(u_snow,u_smp),snowCell,0).r;
