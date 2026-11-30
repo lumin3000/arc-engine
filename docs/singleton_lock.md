@@ -19,6 +19,10 @@ run simultaneously.
 - Different `app_name` -> different lock file -> not mutually exclusive.
   Distinct games can run side by side.
 
+## Isolated headless processes on macOS
+
+A headless session owner can set `ARC_HEADLESS_INSTANCE` to the absolute, canonical path of the child working directory. The owner creates that directory and its `tmp/` subdirectory before launch. The engine maps its lock and engine-mediated `/tmp/` paths into that private directory. A second process using the same directory still contends for the same lock. An invalid working directory or an inaccessible private lock fails startup. Each windowed process continues using its application lock.
+
 ## Failure modes
 
 - `open()` failure (e.g. `chmod 000`): warn to stderr and fail-open. Local

@@ -5,6 +5,7 @@
 #include "engine_main.h"
 #ifdef ARC_HEADLESS
 #include "engine_headless.h"
+#include "platform_path.h"
 #endif
 #include "engine_state.h"
 #include "gfx/camera.h"
@@ -447,7 +448,8 @@ static void engine_on_frame(void) {
   }
 
   char stdin_buf[1024];
-  while (stdin_reader_poll(stdin_buf, sizeof(stdin_buf)) == 0) {
+  // Preserve commands piped at launch until the script service can receive them.
+  while (js_runtime_is_ready() && stdin_reader_poll(stdin_buf, sizeof(stdin_buf)) == 0) {
     js_runtime_handle_external_command(stdin_buf);
   }
 
@@ -511,11 +513,28 @@ static bool acquire_singleton_lock(const Engine_Config *cfg, int argc,
                                    char **argv) {
   if (!cfg->app_name) return true;  // opt-in
 
+#ifdef ARC_HEADLESS
+  char base[256], path[4096];
+  snprintf(base, sizeof(base), "/tmp/%s.lock", cfg->app_name);
+  platform_path_resolve(base, path, sizeof(path));
+  const char *instance = getenv("ARC_HEADLESS_INSTANCE");
+  if (instance) {
+    char cwd[4096];
+    if (!getcwd(cwd, sizeof(cwd)) || strcmp(cwd, instance) != 0) {
+      fputs("[singleton_lock] instance directory must be the working directory\n", stderr);
+      return false;
+    }
+  }
+#else
   char path[256];
   snprintf(path, sizeof(path), "/tmp/%s.lock", cfg->app_name);
+#endif
 
   int fd = open(path, O_RDWR | O_CREAT, 0600);
   if (fd < 0) {
+#ifdef ARC_HEADLESS
+    if (instance) { perror("[singleton_lock] isolated lock"); return false; }
+#endif
     fprintf(stderr,
             "[singleton_lock] warn: open(%s) failed: %s — fail-open, "
             "allowing launch\n",
