@@ -1,4 +1,5 @@
 
+#include "bedrock/engine_host.h"
 #include "engine_bindings.h"
 #include "../log.h"
 #include "bedrock/engine_state.h"
@@ -185,8 +186,9 @@ static JSValue js_game_get_state(JSContext *js_ctx, JSValueConst this_val,
 
   JS_SetPropertyStr(js_ctx, state, "window_w", JS_NewInt32(js_ctx, window_w));
   JS_SetPropertyStr(js_ctx, state, "window_h", JS_NewInt32(js_ctx, window_h));
-  JS_SetPropertyStr(js_ctx, state, "framebuffer_h", JS_NewInt32(js_ctx, sapp_height()));
-  JS_SetPropertyStr(js_ctx, state, "dpi_scale", JS_NewFloat64(js_ctx, sapp_dpi_scale()));
+  JS_DefinePropertyValueStr(js_ctx, state, "headless", JS_NewBool(js_ctx, engine_is_headless()), JS_PROP_ENUMERABLE);
+  JS_SetPropertyStr(js_ctx, state, "framebuffer_h", JS_NewInt32(js_ctx, engine_surface_height()));
+  JS_SetPropertyStr(js_ctx, state, "dpi_scale", JS_NewFloat64(js_ctx, engine_surface_dpi_scale()));
   JS_SetPropertyStr(js_ctx, state, "log_level",
                     JS_NewInt32(js_ctx, g_log_level));
 

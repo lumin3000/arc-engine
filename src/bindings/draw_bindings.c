@@ -3,6 +3,7 @@
 #define popen _popen
 #define pclose _pclose
 #endif
+#include "bedrock/engine_host.h"
 #include "draw_bindings.h"
 #include "../../external/sokol/c/sokol_app.h"
 #include "../log.h"
@@ -89,12 +90,17 @@ static bool js_get_bool(JSContext *ctx, JSValue obj, const char *name,
 static JSValue js_render_screenshot(JSContext *ctx, JSValueConst this_val,
                                     int argc, JSValueConst *argv) {
   (void)this_val;
+#ifdef ARC_HEADLESS
+  engine_host_request_quit(1);
+  return JS_ThrowInternalError(ctx, "render.screenshot: headless host has no image");
+#else
   const char *path = argc >= 1 ? JS_ToCString(ctx, argv[0]) : NULL;
   const char *p = path ? path : "/tmp/screenshot.png";
 
   int ret = screenshot_request(p);
   if (path) JS_FreeCString(ctx, path);
   return JS_NewInt32(ctx, ret);
+#endif
 }
 
 static JSValue js_render_exec(JSContext *ctx, JSValueConst this_val,
@@ -124,7 +130,7 @@ static JSValue js_render_quit(JSContext *ctx, JSValueConst this_val,
   (void)ctx; (void)this_val; (void)argc; (void)argv;
   // 裸 exit(0) 会绕过 sapp cleanup_cb（消费者 on_cleanup 资源释放链），
   // 留存的第三方库内存进静态析构期触发泄漏断言 abort
-  sapp_request_quit();
+  engine_host_request_quit(0);
   return JS_UNDEFINED;
 }
 

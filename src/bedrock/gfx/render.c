@@ -1,4 +1,5 @@
 
+#include "bedrock/engine_host.h"
 #include "render.h"
 #include <math.h>
 #include "../engine_state.h"
@@ -414,6 +415,8 @@ void load_font(void) {
   free(bitmap);
 }
 
+bool render_nearest_sampling = false;
+
 void render_init(void) {
 
   // Allocate sprite storage sized to the game-registered set (including nil).
@@ -423,7 +426,7 @@ void render_init(void) {
   reset_draw_frame();
 
   sg_desc sokol_desc = {
-      .environment = sglue_environment(),
+      .environment = engine_surface_environment(),
       .logger.func = slog_func,
       .buffer_pool_size = 32768,
       .image_pool_size = 32768,
@@ -457,8 +460,8 @@ void render_init(void) {
 
   render_state.bind.samplers[SMP_default_sampler] =
       sg_make_sampler(&(sg_sampler_desc){
-        .min_filter = SG_FILTER_LINEAR,
-        .mag_filter = SG_FILTER_LINEAR,
+        .min_filter = render_nearest_sampling ? SG_FILTER_NEAREST : SG_FILTER_LINEAR,
+        .mag_filter = render_nearest_sampling ? SG_FILTER_NEAREST : SG_FILTER_LINEAR,
       });
 
   render_state.bind.views[VIEW_tex0] = sg_make_view(
@@ -483,7 +486,7 @@ void render_init(void) {
   }
 
   sg_pipeline_desc pipeline_desc = {
-      .shader = sg_make_shader(quad_shader_desc(sg_query_backend())),
+      .shader = sg_make_shader(quad_shader_desc(engine_shader_backend())),
       .index_type = SG_INDEXTYPE_UINT32,
       .layout = {
           .buffers = {[0] = {.stride = sizeof(Vertex)}},
@@ -524,7 +527,7 @@ void render_init(void) {
   render_state.pip = sg_make_pipeline(&pipeline_desc);
 
   sg_pipeline_desc inst_pipeline_desc =
-      {.shader = sg_make_shader(quad_inst_shader_desc(sg_query_backend())),
+      {.shader = sg_make_shader(quad_inst_shader_desc(engine_shader_backend())),
        .index_type = SG_INDEXTYPE_UINT32,
        .layout =
            {.buffers =
@@ -898,7 +901,7 @@ void core_render_frame_end(void) {
     }
 
     sg_begin_pass(&(sg_pass){.action = render_state.pass_action,
-                             .swapchain = sglue_swapchain()});
+                             .swapchain = engine_surface_swapchain()});
 
     {
       // backdrop of the frame: before the sprite batches and every mesh queue
@@ -1067,8 +1070,8 @@ void core_render_frame_end(void) {
     struct font_manager *fm = get_global_font_manager();
     if (fm) {
       g_dc_breakdown.sdf_text = sdf_text_flush_count(
-          (int)lroundf(sapp_width() / sapp_dpi_scale()),
-          (int)lroundf(sapp_height() / sapp_dpi_scale()), fm);
+          (int)lroundf(engine_surface_width() / engine_surface_dpi_scale()),
+          (int)lroundf(engine_surface_height() / engine_surface_dpi_scale()), fm);
     }
 
     extern int imgui_frame_is_active(void);
@@ -1094,9 +1097,11 @@ void core_render_frame_end(void) {
 
   sg_commit();
 
+#ifndef ARC_HEADLESS
   if (screenshot_is_pending()) {
     screenshot_capture();
   }
+#endif
 
   graphics_frame_end();
 

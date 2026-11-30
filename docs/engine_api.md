@@ -2,6 +2,12 @@
 
 本文记录当前新增的渲染接口，不是所有绑定的完整清单。
 
+## Native host
+
+Consumers use `bedrock/engine_host.h` for framebuffer dimensions, display scale, the graphics environment and swapchain, shader descriptor selection, fullscreen, clipboard reads and quit requests. Width and height are physical pixels. Divide by the display scale for logical coordinates.
+
+The macOS headless executable uses the same init, frame and cleanup callbacks. Its framebuffer dimensions come from the engine configuration or `ARC_WINDOW_SIZE`, with scale 1. It uses the Sokol dummy backend, Metal-format shader descriptors and the miniaudio null device. The host loop sleeps between beats, defaults to 60 Hz and accepts `ARC_HEADLESS_HZ=1..1000`. The JS frame cap still applies. The game-state snapshot exposes `headless`. A screenshot request on this host raises a script error. Fullscreen and system clipboard access also require a window.
+
 ## Host protocol failure exit
 
 Protocol failure requests normal host shutdown after setting a nonzero exit code.

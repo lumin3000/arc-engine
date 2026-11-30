@@ -1,3 +1,4 @@
+#include "bedrock/engine_host.h"
 #include "../../../external/cimgui/imgui/imgui.h"
 #include <cstdio>
 
@@ -47,6 +48,13 @@ static float compute_font_em_scale(const char *path) {
     return scale;
 }
 
+static bool font_file_exists(const char* path) {
+    FILE* f = fopen(path, "rb");
+    if (!f) return false;
+    fclose(f);
+    return true;
+}
+
 extern "C" {
 
 void simgui_setup_wrapper(void) {
@@ -57,12 +65,15 @@ void simgui_setup_wrapper(void) {
 
     ImGuiIO& io = ImGui::GetIO();
     // 优先全量字库(otf); 旧 1.8M 裁剪子集(ttf)作为消费者未放置全量文件时的回退
+    // AddFontFromFileTTF 对不存在的文件直接断言(IM_ASSERT_USER_ERROR), 不返回 NULL,
+    // 所以回退必须先探测文件是否存在, 不能靠返回值。
     const char* font_path = "res/fonts/SourceHanSansSC-Regular.otf";
-    ImFont* font = io.Fonts->AddFontFromFileTTF(font_path, 16.0f, NULL, NULL);
-    if (!font) {
+    if (!font_file_exists(font_path)) {
         font_path = "res/fonts/SourceHanSansSC-Regular.ttf";
-        font = io.Fonts->AddFontFromFileTTF(font_path, 16.0f, NULL, NULL);
     }
+    ImFont* font = font_file_exists(font_path)
+        ? io.Fonts->AddFontFromFileTTF(font_path, 16.0f, NULL, NULL)
+        : NULL;
     if (font) {
         io.FontDefault = font;
         s_font_em_scale = compute_font_em_scale(font_path);
@@ -80,7 +91,7 @@ void simgui_new_frame_wrapper(int width, int height, double delta_time) {
     simgui_frame_desc_t desc = {};
     desc.width = width;
     desc.height = height;
-    desc.dpi_scale = sapp_dpi_scale();
+    desc.dpi_scale = engine_surface_dpi_scale();
     desc.delta_time = delta_time;
     simgui_new_frame(&desc);
 }
@@ -218,10 +229,12 @@ void simgui_shutdown_wrapper(void) {
     s_simgui_initialized = false;
 }
 
+#ifndef ARC_HEADLESS
 bool simgui_handle_event_wrapper(const sapp_event *event) {
     if (!s_simgui_initialized) return false;
     return simgui_handle_event(event);
 }
+#endif
 
 // Injected coordinates already use logical units, like the consumer layout.
 // OS events enter simgui_handle_event in physical units and are divided there.

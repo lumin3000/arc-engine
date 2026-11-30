@@ -155,6 +155,8 @@ extern uint8_t actual_quad_data[MAX_QUADS * sizeof(Quad)];
 
 #define DEFAULT_UV ((Vec4){0, 0, 1, 1})
 
+// Set before render_init(): true = nearest-neighbour sampling for the default sampler (pixel art).
+extern bool render_nearest_sampling;
 void render_init(void);
 
 void core_render_frame_start(void);

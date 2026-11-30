@@ -1,4 +1,5 @@
 
+#include "bedrock/engine_host.h"
 #include "../bedrock/platform.h"
 #include "../bedrock/platform_path.h"
 #include "../../external/sokol/c/sokol_gfx.h"
@@ -82,7 +83,7 @@ static sg_shader g_shader = {0};
 static void ensure_shader(void) {
   if (g_shader.id != 0)
     return;
-  g_shader = sg_make_shader(quad_shader_desc(sg_query_backend()));
+  g_shader = sg_make_shader(quad_shader_desc(engine_shader_backend()));
 }
 
 static void ensure_initialized(void) {

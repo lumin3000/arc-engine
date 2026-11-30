@@ -1,3 +1,4 @@
+#include "bedrock/engine_host.h"
 #include "artmesh.h"
 #include "artsurface.h"
 #include "../../../external/sokol/c/sokol_gfx.h"
@@ -33,7 +34,7 @@ static void fail(const char *reason) {
 }
 static void make_pipeline(void) {
     if (!albedo.id) { const uint8_t white[4]={255,255,255,255}; artmesh_albedo(white,1,1); }
-    shader = sg_make_shader(splat_post_enabled() ? artmesh_post_shader_desc(sg_query_backend()) : artmesh_shader_desc(sg_query_backend()));
+    shader = sg_make_shader(splat_post_enabled() ? artmesh_post_shader_desc(engine_shader_backend()) : artmesh_shader_desc(engine_shader_backend()));
     pipeline = sg_make_pipeline(&(sg_pipeline_desc){
         .shader = shader,
         .layout = {

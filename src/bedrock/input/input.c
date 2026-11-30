@@ -1,4 +1,5 @@
 
+#include "bedrock/engine_host.h"
 #include "input.h"
 #include "../../../external/sokol/c/sokol_app.h"
 #include <string.h>
@@ -71,6 +72,7 @@ void add_input(Input* dest, const Input* src) {
     }
 }
 
+#ifndef ARC_HEADLESS
 static Key_Code map_sokol_mouse_button(sapp_mousebutton button) {
     switch (button) {
         case SAPP_MOUSEBUTTON_LEFT:   return KEY_LEFT_MOUSE;
@@ -79,6 +81,8 @@ static Key_Code map_sokol_mouse_button(sapp_mousebutton button) {
         default: return KEY_INVALID;
     }
 }
+
+#endif
 
 // 注入锁: 置位后丢弃 OS 鼠标/键盘/滚轮事件, 仅 inject_* API 写入输入态。
 // 自动化测试用 — 否则物理光标悬停窗口时 MOUSE_MOVE 事件与每帧注入赛跑,
@@ -132,6 +136,7 @@ void input_apply_queued_scroll(Input* input) {
     _queued_scroll_y = 0.0f;
 }
 
+#ifndef ARC_HEADLESS
 static bool _is_user_input_event(sapp_event_type t) {
     switch (t) {
         case SAPP_EVENTTYPE_MOUSE_MOVE:
@@ -154,7 +159,7 @@ void event_callback(const sapp_event* event) {
     }
 
     if (event->type == SAPP_EVENTTYPE_CLIPBOARD_PASTED) {
-        fprintf(stderr, "[input] CLIPBOARD_PASTED received, content='%.50s'\n", sapp_get_clipboard_string());
+        fprintf(stderr, "[input] CLIPBOARD_PASTED received, content='%.50s'\n", engine_host_clipboard_string());
     }
 
     extern bool simgui_handle_event_wrapper(const sapp_event *);
@@ -178,8 +183,8 @@ void event_callback(const sapp_event* event) {
             break;
 
         case SAPP_EVENTTYPE_MOUSE_MOVE:
-            input->mouse_x = event->mouse_x / sapp_dpi_scale();
-            input->mouse_y = event->mouse_y / sapp_dpi_scale();
+            input->mouse_x = event->mouse_x / engine_surface_dpi_scale();
+            input->mouse_y = event->mouse_y / engine_surface_dpi_scale();
             break;
 
         case SAPP_EVENTTYPE_MOUSE_UP: {
@@ -232,3 +237,4 @@ void event_callback(const sapp_event* event) {
             break;
     }
 }
+#endif

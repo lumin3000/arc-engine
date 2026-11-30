@@ -1,3 +1,4 @@
+#include "bedrock/engine_host.h"
 #include "artsurface.h"
 #include "../../../external/sokol/c/sokol_gfx.h"
 #include "splat_shader.h"
@@ -22,7 +23,7 @@ static void check(bool ok, const char *operation) {
     if(!ok) { LOG_ERROR("[artsurface] %s failed\n",operation); exit(1); }
 }
 static void setup(void) {
-    shader=sg_make_shader(splat_post_enabled() ? artsurface_post_shader_desc(sg_query_backend()) : artsurface_shader_desc(sg_query_backend()));
+    shader=sg_make_shader(splat_post_enabled() ? artsurface_post_shader_desc(engine_shader_backend()) : artsurface_shader_desc(engine_shader_backend()));
     pipeline=sg_make_pipeline(&(sg_pipeline_desc){
         .shader=shader,
         .layout={.buffers={{.stride=sizeof(ArtSurfaceVertex)}},.attrs={

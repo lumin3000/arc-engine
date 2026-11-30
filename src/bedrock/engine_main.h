@@ -36,6 +36,11 @@ typedef struct {
     // the engine default of 10.0f — matching previous hardcoded behaviour.
     float base_ortho_size;
 
+    // Pixel-art consumers: sample the sprite atlas with nearest-neighbour instead of the
+    // default linear filter, so scaled-up sprites stay sharp blocks instead of blurring.
+    // Default (false) keeps linear filtering.
+    bool nearest_sampling;
+
     // If true, the engine does NOT apply the built-in WASD pan, Q/E zoom,
     // and mouse-scroll zoom each frame. Default (false) keeps legacy
     // behaviour; UI-only or JS-driven games set this to true.

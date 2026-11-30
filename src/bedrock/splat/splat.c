@@ -8,6 +8,7 @@
 // quads, exp() falloff cut at -4.5, solid splats sharpened with smoothstep(0.38, 0.62),
 // back-to-front alpha blending, and a normalised depth blended alongside for the resolve.
 
+#include "bedrock/engine_host.h"
 #include "splat.h"
 #include "artmesh.h"
 
@@ -888,13 +889,13 @@ static void ground_init(void) {
         .dst_factor_alpha = SG_BLENDFACTOR_ONE,
     };
     G.mask_pip = sg_make_pipeline(&(sg_pipeline_desc){
-        .shader = sg_make_shader(ground_mask_shader_desc(sg_query_backend())),
+        .shader = sg_make_shader(ground_mask_shader_desc(engine_shader_backend())),
         .primitive_type = SG_PRIMITIVETYPE_TRIANGLE_STRIP,
         .colors[0].blend = over,
         .label = "splat-ground-mask",
     });
     G.rect_pip = sg_make_pipeline(&(sg_pipeline_desc){
-        .shader = sg_make_shader(ground_rect_shader_desc(sg_query_backend())),
+        .shader = sg_make_shader(ground_rect_shader_desc(engine_shader_backend())),
         .layout = {
             .buffers[0] = {.stride = SPLAT_GROUND_RECT_FLOATS * 4, .step_func = SG_VERTEXSTEP_PER_INSTANCE},
             .attrs = {
@@ -1038,9 +1039,9 @@ void splat_ground_draw_flat(const float clip_from_world[16]) {
 }
 void splat_init(void) {
     if (S.ready) return;
-    S.splat_shd = sg_make_shader(post_enabled ? splat_post_shader_desc(sg_query_backend()) : splat_shader_desc(sg_query_backend()));
-    S.resolve_shd = sg_make_shader(post_enabled ? resolve_post_shader_desc(sg_query_backend()) : resolve_shader_desc(sg_query_backend()));
-    S.blit_shd = sg_make_shader(blit_shader_desc(sg_query_backend()));
+    S.splat_shd = sg_make_shader(post_enabled ? splat_post_shader_desc(engine_shader_backend()) : splat_shader_desc(engine_shader_backend()));
+    S.resolve_shd = sg_make_shader(post_enabled ? resolve_post_shader_desc(engine_shader_backend()) : resolve_shader_desc(engine_shader_backend()));
+    S.blit_shd = sg_make_shader(blit_shader_desc(engine_shader_backend()));
 
     sg_blend_state over = {
         .enabled = true,
@@ -1076,7 +1077,7 @@ void splat_init(void) {
     if(post_enabled) splat_desc.layout.attrs[ATTR_splat_post_a_material]=(sg_vertex_attr_state){.format=SG_VERTEXFORMAT_FLOAT4,.offset=48};
     S.splat_pip=sg_make_pipeline(&splat_desc);
     S.layer_desc = splat_desc;
-    S.skin_shd = sg_make_shader(post_enabled ? splat_skin_post_shader_desc(sg_query_backend()) : splat_skin_shader_desc(sg_query_backend()));
+    S.skin_shd = sg_make_shader(post_enabled ? splat_skin_post_shader_desc(engine_shader_backend()) : splat_skin_shader_desc(engine_shader_backend()));
     S.skin_pip = sg_make_pipeline(&(sg_pipeline_desc){
         .shader = S.skin_shd,
         .layout = {
@@ -1116,7 +1117,7 @@ void splat_init(void) {
     });
     if (post_enabled && post.bloom > 0) {
         bloom_pipeline=sg_make_pipeline(&(sg_pipeline_desc){
-            .shader=sg_make_shader(bloom_shader_desc(sg_query_backend())),
+            .shader=sg_make_shader(bloom_shader_desc(engine_shader_backend())),
             .primitive_type=SG_PRIMITIVETYPE_TRIANGLE_STRIP, .depth.pixel_format=SG_PIXELFORMAT_NONE,
             .colors[0].pixel_format=SG_PIXELFORMAT_RGBA8, .sample_count=1, .label="art-bloom"});
         bloom_sampler=sg_make_sampler(&(sg_sampler_desc){.min_filter=SG_FILTER_LINEAR,.mag_filter=SG_FILTER_LINEAR,
@@ -1135,12 +1136,12 @@ void splat_init(void) {
         .label = "splat-blit-pipeline",
     });
     S.depth_view_pip = sg_make_pipeline(&(sg_pipeline_desc){
-        .shader = sg_make_shader(depth_view_shader_desc(sg_query_backend())),
+        .shader = sg_make_shader(depth_view_shader_desc(engine_shader_backend())),
         .primitive_type = SG_PRIMITIVETYPE_TRIANGLE_STRIP,
         .label = "splat-depth-view",
     });
     S.detail_pip = sg_make_pipeline(&(sg_pipeline_desc){
-        .shader = sg_make_shader(detail_shader_desc(sg_query_backend())),
+        .shader = sg_make_shader(detail_shader_desc(engine_shader_backend())),
         .primitive_type = SG_PRIMITIVETYPE_TRIANGLE_STRIP,
         .label = "splat-detail-composite",
     });
@@ -2067,7 +2068,7 @@ static sg_pixel_format layer_color_format(void) {
 static void layer_resources(Splat_Layer *layer, const Splat_Target *t) {
     if (!S.layer_pip.id) {
         sg_pipeline_desc d = S.layer_desc;
-        d.shader = sg_make_shader(post_enabled ? layer_post_shader_desc(sg_query_backend()) : layer_shader_desc(sg_query_backend()));
+        d.shader = sg_make_shader(post_enabled ? layer_post_shader_desc(engine_shader_backend()) : layer_shader_desc(engine_shader_backend()));
         d.layout.attrs[ATTR_layer_a_material] = (sg_vertex_attr_state){.format=SG_VERTEXFORMAT_FLOAT4,.offset=48};
         d.label = "translucent-splats";
         d.depth.write_enabled = false;
@@ -2080,7 +2081,7 @@ static void layer_resources(Splat_Layer *layer, const Splat_Target *t) {
         if (post_enabled) d.colors[1].pixel_format = SG_PIXELFORMAT_RGBA16F;
         S.layer_pip = sg_make_pipeline(&d);
         S.layer_resolve = sg_make_pipeline(&(sg_pipeline_desc){
-            .shader=sg_make_shader(post_enabled ? resolve_layer_post_shader_desc(sg_query_backend()) : resolve_layer_shader_desc(sg_query_backend())),
+            .shader=sg_make_shader(post_enabled ? resolve_layer_post_shader_desc(engine_shader_backend()) : resolve_layer_shader_desc(engine_shader_backend())),
             .primitive_type=SG_PRIMITIVETYPE_TRIANGLE_STRIP, .depth.pixel_format=SG_PIXELFORMAT_NONE,
             .colors[0].pixel_format=SG_PIXELFORMAT_RGBA8, .sample_count=1, .label="translucent-resolve"});
     }
@@ -2458,7 +2459,7 @@ void splat_composite(Splat_Show show) {
         tw = S.samples.w;
         th = S.samples.h;
     }
-    const int sw = sapp_width(), sh = sapp_height();
+    const int sw = engine_surface_width(), sh = engine_surface_height();
     int k = sw / tw < sh / th ? sw / tw : sh / th;
     if (S.view.scale > 0) k = show == SPLAT_SHOW_SAMPLES ? S.view.scale / 2 : S.view.scale;
     if (k < 1) k = 1;
@@ -2498,7 +2499,7 @@ void splat_composite(Splat_Show show) {
     const Splat_Layer *layer = &S.layers[!sample_raw];
     if ((raw || sample_raw || show == SPLAT_SHOW_NATIVE) && layer->drawn) {
         if (!S.layer_raw.id) S.layer_raw = sg_make_pipeline(&(sg_pipeline_desc){
-            .shader=sg_make_shader(layer_raw_shader_desc(sg_query_backend())),
+            .shader=sg_make_shader(layer_raw_shader_desc(engine_shader_backend())),
             .primitive_type=SG_PRIMITIVETYPE_TRIANGLE_STRIP,
             .colors[0].blend={.enabled=true,.src_factor_rgb=SG_BLENDFACTOR_ONE,
                 .dst_factor_rgb=SG_BLENDFACTOR_ONE_MINUS_SRC_ALPHA,.src_factor_alpha=SG_BLENDFACTOR_ZERO,

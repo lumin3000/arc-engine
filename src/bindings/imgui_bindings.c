@@ -5,6 +5,7 @@
  * 注册 globalThis.imgui，包含原生 API 和旧 UI 框架兼容 API
  */
 
+#include "bedrock/engine_host.h"
 #include "imgui_bindings.h"
 #include "../bedrock/js_runtime.h"
 #include "../log.h"
@@ -90,8 +91,8 @@ static JSValue js_imgui_begin_frame(JSContext *ctx, JSValueConst this_val,
   // 防止同一帧多次调用 NewFrame（WindowStack 和 imgui_demo 都可能调）
   if (g_imgui.frame_active)
     return JS_UNDEFINED;
-  int w = sapp_width();
-  int h = sapp_height();
+  int w = engine_surface_width();
+  int h = engine_surface_height();
   simgui_new_frame_wrapper(w, h, 1.0 / 60.0);
   g_imgui.frame_active = 1;
   return JS_UNDEFINED;

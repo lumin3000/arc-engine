@@ -1,7 +1,11 @@
 
 #include "platform.h"
+#include "engine_host.h"
 
 #include "engine_main.h"
+#ifdef ARC_HEADLESS
+#include "engine_headless.h"
+#endif
 #include "engine_state.h"
 #include "gfx/camera.h"
 #include "gfx/render.h"
@@ -142,13 +146,13 @@ int    app_get_argc(void) { return g_engine_state.saved_argc; }
 // ---------------------------------------------------------------------------
 // sapp lifecycle.
 
-#if defined(__APPLE__) && !defined(__EMSCRIPTEN__)
+#if defined(__APPLE__) && !defined(__EMSCRIPTEN__) && !defined(ARC_HEADLESS)
 void engine_macos_window_to_main_display(int w, int h);  // screenshot.m
 #endif
 
 static void engine_on_init(void) {
-#if defined(__APPLE__) && !defined(__EMSCRIPTEN__)
-  // 测试确定性：窗口挪回主显示器（见 screenshot.m 注释），须早于下方 sapp_width() 采样
+#if defined(__APPLE__) && !defined(__EMSCRIPTEN__) && !defined(ARC_HEADLESS)
+  // 测试确定性：窗口挪回主显示器（见 screenshot.m 注释），须早于下方 engine_surface_width() 采样
   if (getenv("ARC_WINDOW_MAIN_DISPLAY")) engine_macos_window_to_main_display(window_w, window_h);
 #endif
   input_state = &_actual_input_state;
@@ -201,6 +205,7 @@ static void engine_on_init(void) {
   // sprite_data.
   if (g_cfg.on_init) g_cfg.on_init();
 
+  render_nearest_sampling = g_cfg.nearest_sampling;
   render_init();
 
   if (g_cfg.on_render_ready) g_cfg.on_render_ready();
@@ -241,6 +246,21 @@ static void engine_on_init(void) {
 }
 
 static int g_exit_code;
+#ifndef ARC_HEADLESS
+int engine_surface_width(void) { return sapp_width(); }
+int engine_surface_height(void) { return sapp_height(); }
+float engine_surface_dpi_scale(void) { return sapp_dpi_scale(); }
+sg_environment engine_surface_environment(void) { return sglue_environment(); }
+sg_swapchain engine_surface_swapchain(void) { return sglue_swapchain(); }
+sg_backend engine_shader_backend(void) { return sg_query_backend(); }
+bool engine_is_headless(void) { return false; }
+void engine_host_toggle_fullscreen(void) { sapp_toggle_fullscreen(); }
+const char *engine_host_clipboard_string(void) { return sapp_get_clipboard_string(); }
+void engine_host_request_quit(int code) {
+  g_exit_code = code;
+  sapp_set_exit_code(code);
+  sapp_request_quit();
+}
 #ifdef __EMSCRIPTEN__
 static bool g_browser_quit_pending;
 static void browser_finish_shutdown(void *unused) {
@@ -265,6 +285,8 @@ static void engine_host_event(const sapp_event *event) {
   event_callback(event);
 }
 
+#endif  // windowed host and OS event delivery
+
 static void engine_on_frame(void) {
   const double beat_time = monotonic_seconds();
   s_frame_beat_interval = s_frame_beat_time > 0.0 ? beat_time - s_frame_beat_time : 0.0;
@@ -278,8 +300,8 @@ static void engine_on_frame(void) {
 #endif
   // Layout, screen-space projection and input share logical window units.
   // The swapchain retains its full physical size for crisp high-DPI rendering.
-  window_w = (int)lroundf(sapp_width() / sapp_dpi_scale());
-  window_h = (int)lroundf(sapp_height() / sapp_dpi_scale());
+  window_w = (int)lroundf(engine_surface_width() / engine_surface_dpi_scale());
+  window_h = (int)lroundf(engine_surface_height() / engine_surface_dpi_scale());
 
   float base_ortho = g_cfg.base_ortho_size > 0.0f ? g_cfg.base_ortho_size
                                                   : 10.0f;
@@ -302,7 +324,7 @@ static void engine_on_frame(void) {
   const float camera_scroll = input_state->camera_scroll_y;
   input_state->camera_scroll_y = 0.0f;
   if (key_pressed(KEY_ENTER) && key_down(KEY_LEFT_ALT)) {
-    sapp_toggle_fullscreen();
+    engine_host_toggle_fullscreen();
   }
 
   if (!g_cfg.disable_default_camera_controls && !atomic_load(&camera_controls_blocked)) {
@@ -379,7 +401,7 @@ static void engine_on_frame(void) {
       if (ctx.gs->desired_zoom_level != desired_before) zoom_step_pending = true;
       else if (ctx.gs->desired_zoom_level == ctx.gs->zoom_level) zoom_step_pending = false;  // set by script
       if (zoom_step_pending && zoom_step_held >= ZOOM_STEP_HOLD) {
-        const float level = ctx.gs->zoom_pixel_step * 2.0f * base_ortho / (float)sapp_height();
+        const float level = ctx.gs->zoom_pixel_step * 2.0f * base_ortho / (float)engine_surface_height();
         float snapped = roundf(ctx.gs->desired_zoom_level / level) * level;
         if (snapped < ctx.gs->zoom_min) snapped = ceilf(ctx.gs->zoom_min / level) * level;
         if (snapped > ctx.gs->zoom_max) snapped = floorf(ctx.gs->zoom_max / level) * level;
@@ -436,9 +458,7 @@ static void engine_on_frame(void) {
 
   if (js_runtime_render()) reset_input_state(input_state);
   if (js_runtime_has_failed()) {
-    g_exit_code = 1;
-    sapp_set_exit_code(g_exit_code);
-    sapp_request_quit();
+    engine_host_request_quit(1);
   }
 }
 
@@ -621,6 +641,9 @@ int arc_engine_run(Arc_Engine *eng) {
     return 1;
   }
 
+#ifdef ARC_HEADLESS
+  return engine_headless_run(engine_on_init, engine_on_frame, engine_on_cleanup);
+#else
   // Existing screenshot tests request fixed physical dimensions on the main
   // display. Explicit overrides also allow testing the high-DPI path there.
   bool high_dpi = g_cfg.high_dpi && !getenv("ARC_WINDOW_MAIN_DISPLAY");
@@ -666,6 +689,7 @@ int arc_engine_run(Arc_Engine *eng) {
   emscripten_exit_with_live_runtime();
 #endif
   return g_exit_code;
+#endif
 }
 
 JSContext *arc_engine_js_context(Arc_Engine *eng) {

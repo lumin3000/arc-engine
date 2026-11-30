@@ -550,6 +550,8 @@ SOKOL_IMGUI_API_DECL void simgui_add_touch_button_event(int mouse_button, bool d
 
 #if !defined(SOKOL_IMGUI_NO_SOKOL_APP)
 SOKOL_IMGUI_API_DECL bool simgui_handle_event(const sapp_event* ev);
+#endif
+#if defined(SOKOL_APP_INCLUDED)
 SOKOL_IMGUI_API_DECL int simgui_map_keycode(sapp_keycode keycode);  // returns ImGuiKey_*
 #endif
 SOKOL_IMGUI_API_DECL void simgui_shutdown(void);
@@ -3365,6 +3367,9 @@ _SOKOL_PRIVATE bool _simgui_is_ctrl(uint32_t modifiers) {
     }
 }
 
+#endif
+
+#if defined(SOKOL_APP_INCLUDED)
 _SOKOL_PRIVATE ImGuiKey _simgui_map_keycode(sapp_keycode key) {
     switch (key) {
         case SAPP_KEYCODE_SPACE:        return ImGuiKey_Space;
@@ -3476,6 +3481,13 @@ _SOKOL_PRIVATE ImGuiKey _simgui_map_keycode(sapp_keycode key) {
     }
 }
 
+SOKOL_API_IMPL int simgui_map_keycode(sapp_keycode keycode) {
+    SOKOL_ASSERT(_SIMGUI_INIT_COOKIE == _simgui.init_cookie);
+    return (int)_simgui_map_keycode(keycode);
+}
+#endif
+
+#if !defined(SOKOL_IMGUI_NO_SOKOL_APP)
 _SOKOL_PRIVATE void _simgui_add_sapp_key_event(ImGuiIO* io, sapp_keycode sapp_key, bool down) {
     const ImGuiKey imgui_key = _simgui_map_keycode(sapp_key);
     _simgui_io_add_key_event(io, imgui_key, down);
@@ -3493,10 +3505,7 @@ _SOKOL_PRIVATE ImGuiKey _simgui_copypaste_modifier(void) {
     return _simgui.is_osx ? ImGuiMod_Super : ImGuiMod_Ctrl;
 }
 
-SOKOL_API_IMPL int simgui_map_keycode(sapp_keycode keycode) {
-    SOKOL_ASSERT(_SIMGUI_INIT_COOKIE == _simgui.init_cookie);
-    return (int)_simgui_map_keycode(keycode);
-}
+
 
 SOKOL_API_IMPL bool simgui_handle_event(const sapp_event* ev) {
     SOKOL_ASSERT(_SIMGUI_INIT_COOKIE == _simgui.init_cookie);

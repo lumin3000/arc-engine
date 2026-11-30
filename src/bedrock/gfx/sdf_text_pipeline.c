@@ -1,4 +1,5 @@
 
+#include "bedrock/engine_host.h"
 #include "sdf_text_pipeline.h"
 #include "font_manager.h"
 #include "render.h"
@@ -39,7 +40,7 @@ static SDF_Text_State g_sdf_text = {0};
 void sdf_text_pipeline_init(void) {
     if (g_sdf_text.initialized) return;
 
-    sg_shader shd = sg_make_shader(sdftext_shader_desc(sg_query_backend()));
+    sg_shader shd = sg_make_shader(sdftext_shader_desc(engine_shader_backend()));
     if (sg_query_shader_state(shd) != SG_RESOURCESTATE_VALID) {
         fprintf(stderr, "[sdf_text] Failed to create shader\n");
         return;
