@@ -160,15 +160,23 @@ Splat_Cloud *splat_cloud_from_portrait(const uint8_t *const views[4], int img_w,
                                     const uint32_t *pal, int pal_n);
 
 // Configure once, before splat_init, to keep the baseline two-attachment path intact.
-// The last four are an optional finish: quantize_levels (0 = off, else steps a channel) and its
+// The last four finish fields are optional: quantize_levels (0 = off, else steps a channel) and its
 // ordered dither act on the finished picture; smooth_light (1) blends between ramp stops;
 // surface_noise scales lit surfaces by world-space value noise; noise_pixels (0 = fixed world
 // scale) is the period of its coarse octave in art pixels.
-typedef struct { float outline, ridge, bloom, grade, dither, quantize_levels, quantize_dither, smooth_light, surface_noise, noise_pixels; } Splat_Post;
+// contact_ao, water_depth and atmo_grade (0 = off, 1 = full) control 3D contact shadow AO,
+// Beer-Lambert water depth/shoreline shading and cool-warm atmospheric lighting contrast.
+typedef struct {
+    float outline, ridge, bloom, grade, dither, quantize_levels, quantize_dither, smooth_light, surface_noise, noise_pixels;
+    float contact_ao, water_depth, atmo_grade;
+} Splat_Post;
 void splat_configure_post(Splat_Post settings);
 bool splat_post_enabled(void);
 void splat_enable_sun(const uint8_t ramp_indices[64][3]);
 void splat_snow_texture(const uint8_t *depth, int width, int height);
+// Water depth (G: 0 shore .. 255 deep) and shore/hull contact field (B: damp shore on land,
+// hull/bank darkening on water). Stored alongside snow (R) in the map environment field texture.
+void splat_env_water(const uint8_t *water_depth, const uint8_t *shore_occ, int width, int height);
 void splat_init(void);
 void splat_upload(const Splat_Cloud *c, const float view[16]);
 void splat_set_palette(const uint32_t *pal, int n);

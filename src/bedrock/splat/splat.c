@@ -693,6 +693,8 @@ static Splat_Target shadow_map;
 static sg_image snow_image;
 static sg_view snow_texture;
 static int snow_width,snow_height;
+static uint8_t *env_field;
+static bool env_dirty;
 void splat_enable_sun(const uint8_t indices[64][3]) {
     live_sun=true;
     for (int i=0; i<64; i++) {
@@ -703,15 +705,36 @@ void splat_enable_sun(const uint8_t indices[64][3]) {
         }
     }
 }
+static void env_ensure(int w, int h) {
+    if (w == snow_width && h == snow_height && env_field && snow_image.id) return;
+    if (snow_image.id) { sg_destroy_view(snow_texture); sg_destroy_image(snow_image); }
+    free(env_field);
+    size_t n = (size_t)w * (size_t)h;
+    env_field = calloc(n, 4);
+    if (!env_field) SPLAT_FATAL("[splat] allocating environment field\n");
+    for (size_t i = 0; i < n; i++) env_field[i * 4 + 3] = 255;
+    snow_image = sg_make_image(&(sg_image_desc){.width=w,.height=h,.pixel_format=SG_PIXELFORMAT_RGBA8,
+        .usage.stream_update=true,.label="env-field"});
+    snow_texture = sg_make_view(&(sg_view_desc){.texture.image=snow_image});
+    snow_width = w; snow_height = h;
+    env_dirty = true;
+}
 void splat_snow_texture(const uint8_t *depth,int w,int h) {
-    if(!live_sun) return;
-    if(w!=snow_width || h!=snow_height){
-        if(snow_image.id){sg_destroy_view(snow_texture);sg_destroy_image(snow_image);}
-        snow_image=sg_make_image(&(sg_image_desc){.width=w,.height=h,.pixel_format=SG_PIXELFORMAT_R8,
-            .usage.stream_update=true,.label="snow-depth"});
-        snow_texture=sg_make_view(&(sg_view_desc){.texture.image=snow_image});snow_width=w;snow_height=h;
+    if(!live_sun || w<=0 || h<=0) return;
+    env_ensure(w, h);
+    size_t n = (size_t)w * (size_t)h;
+    for (size_t i = 0; i < n; i++) env_field[i * 4 + 0] = depth[i];
+    env_dirty = true;
+}
+void splat_env_water(const uint8_t *water_depth, const uint8_t *shore_occ, int w, int h) {
+    if(!live_sun || w<=0 || h<=0) return;
+    env_ensure(w, h);
+    size_t n = (size_t)w * (size_t)h;
+    for (size_t i = 0; i < n; i++) {
+        env_field[i * 4 + 1] = water_depth ? water_depth[i] : 0;
+        env_field[i * 4 + 2] = shore_occ ? shore_occ[i] : 0;
     }
-    sg_update_image(snow_image,&(sg_image_data){.mip_levels[0]={depth,(size_t)w*h}});
+    env_dirty = true;
 }
 static Splat_Post post;
 typedef struct {
@@ -2361,6 +2384,10 @@ void splat_render_offscreen(void) {
     }
     blended_prepare(&S.samples);
     if (!live_sun) prepare_detail_regions();
+    if (live_sun && env_dirty && env_field && snow_image.id) {
+        sg_update_image(snow_image, &(sg_image_data){.mip_levels[0] = {env_field, (size_t)snow_width * (size_t)snow_height * 4}});
+        env_dirty = false;
+    }
     fs_resolve_params_t rp={0};
     if(live_sun) render_sun(&rp);
     for (int k = 0; k < S.detail_n; k++) draw_splats(&S.details[k].target, &S.details[k], &S.view);
@@ -2381,8 +2408,8 @@ void splat_render_offscreen(void) {
         rp.effect=(Splat_Vec4){{post.outline*fade,post.ridge*fade,post.bloom,post.grade}};
         if (!S.view.plain_finish) {
             rp.finish=(Splat_Vec4){{post.quantize_levels,post.quantize_dither,post.smooth_light,post.surface_noise}};
-            rp.grain=(Splat_Vec4){{post.noise_pixels,0,0,0}};
         }
+        rp.grain=(Splat_Vec4){{S.view.plain_finish ? 0.0f : post.noise_pixels,post.contact_ao,post.water_depth,post.atmo_grade}};
         rp.depth_scale.v[0]=1.0f/(2.0f*S.view.radius);
         rp.opts.v[1]*=post.dither;
         for (int k=1;k<=S.own_n;k++) rp.own[k].v[1]*=post.dither;
