@@ -830,6 +830,10 @@ vec3 fragmentLamps(vec3 world,vec3 normal){
     }
     return energy;
 }
+// Fine painted values use material IDs [.5, 1). At 1 the ordinary palette applies.
+float paintedWeight(float material) {
+    return material >= .5 && material < 1.0 ? 2.0*(1.0-material) : 0.0;
+}
 vec3 daylightColor(vec3 base,int ownPalette,ivec2 pixel,vec4 surface){
     if(surface.w==NATURAL_GROUND) surface.w=1.0;
     if(surface.w<.5 || surface.w>126.0) return base;
@@ -881,6 +885,8 @@ vec3 daylightColor(vec3 base,int ownPalette,ivec2 pixel,vec4 surface){
     }
     else if(ownPalette==0) col=pixelMapped(0,int(ramp[stepIndex]+.5));
     else col=pixelMapped(ownPalette,pixelNearest(base*(.67+.53*level),false,ownPalette));
+    float painted=paintedWeight(surface.w);
+    col=mix(col,base*(.67+.53*level),painted);
     if(finish.w>0.0){
         // A power-of-two scale keeps the pattern fixed to the world between zoom octaves.
         float scale=grain.x>0.0 ? exp2(floor(log2(.5/(reconstruct.x*grain.x))+.5)) : 1.0;
@@ -954,6 +960,11 @@ void main() {
     if(surface.w==NATURAL_GROUND) noise=0.0;
 #endif
     vec3 c = pixelMapped(k, pixelNearest(clamp(native + noise, 0.0, 1.0), false, k));
+#ifdef ART_POST
+    // Keep short ink strokes and the surrounding skin in separate value bands.
+    float painted=paintedWeight(surface.w);
+    c=mix(c,native,painted);
+#endif
     int best = -1, score = 0;
     for (int i = 0; i < 4; i++) {
         if (!solid[i]) continue;
@@ -1034,7 +1045,7 @@ void main() {
     if(finish.x>1.5 && !clear){
         float steps=finish.x-1.0;
         float threshold=(bayer((dp.x & 3) + ((dp.y & 3) << 2)) + .5) / 16.0;
-        c=floor(clamp(c,0.0,1.0)*steps+.5+(threshold-.5)*finish.y)/steps;
+        c=floor(clamp(c,0.0,1.0)*steps+.5+(threshold-.5)*finish.y*(1.0-painted))/steps;
     }
 #endif
 #ifdef SOFT_LAYER
@@ -1159,6 +1170,7 @@ flat out float mesh_material;
 #endif
 out vec3 mesh_color;
 out vec3 mesh_uv;
+flat out vec4 value_tint;
 out vec3 facet_position;
 flat out float facet_lit;
 out float mesh_depth;
@@ -1169,6 +1181,7 @@ void main() {
     vec3 face = color.a < 0.5/255.0 ? top.rgb : color.a < 1.5/255.0 ? lit.rgb : shade.rgb;
     bool textured = abs(color.a*255.0-254.0)<0.25;
     mesh_uv = vec3(color.rg, textured ? 1.0 : 0.0);
+    value_tint = vec4(lit.rgb, 1.0 - lit.a);
     float tag=round(color.a*255.0);
     if(tag==252.0)face*=8.0;
     else if(tag==253.0 || textured)face*=4.0;
@@ -1178,6 +1191,7 @@ void main() {
 #ifdef ART_POST
     mesh_view_position=mat3(view)*world;
     mesh_material=tag>=251.0 && tag<=254.0 ? 1.0 : color.a>.99 ? 127.0 : (color.a*255.0>=3.0 ? round(color.a*255.0)-1.0 : 1.0);
+    if (textured) mesh_material = 1.0 - .5*value_tint.a;
 #endif
     project_surface(world, mesh_depth);
 }
@@ -1197,6 +1211,7 @@ flat in float mesh_material;
 #endif
 in vec3 mesh_color;
 in vec3 mesh_uv;
+flat in vec4 value_tint;
 in vec3 facet_position;
 flat in float facet_lit;
 layout(binding=0) uniform texture2D mesh_albedo;
@@ -1213,7 +1228,16 @@ void main() {
     frag_geometry=pack_surface(mesh_view_position,mesh_depth);
     frag_surface=vec4(frag_geometry.rg*2.0-1.0,2.0*mesh_depth-1.0,mesh_material);
 #endif
-    frag_color = vec4(mesh_color * (mesh_uv.z>.5 ? texture(sampler2D(mesh_albedo,mesh_sampler),mesh_uv.xy).rgb : vec3(1)),1);
+    vec3 albedo = vec3(1.0);
+    if (mesh_uv.z > .5) {
+        vec4 tile = texture(sampler2D(mesh_albedo,mesh_sampler),mesh_uv.xy);
+        // Optional alternate luminance in atlas alpha; the instance supplies its
+        // reference colour and blend. Keep bright details from the authored RGB.
+        vec3 alternate = value_tint.rgb * (tile.a * (255.0/128.0))
+                       + .65 * max(tile.rgb - value_tint.rgb, vec3(0.0));
+        albedo = mix(tile.rgb, alternate, value_tint.a);
+    }
+    frag_color = vec4(mesh_color * albedo,1);
     if(facet_lit>.5){
         vec3 normal=normalize(cross(dFdx(facet_position),dFdy(facet_position)));
         normal=normal.z<0.0 ? -normal : normal;

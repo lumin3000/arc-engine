@@ -9,6 +9,8 @@ typedef struct {
 } Artmesh_Vertex;
 typedef struct {
     float transform[3][4]; // affine rows
+    // For UV-textured instances row 1 supplies the alternate value tint (RGB);
+    // A=255 uses the original RGB texture, A=0 uses its painted value channel.
     uint8_t swatch[3][4]; // RGB multipliers for authored vertex colour
 } Artmesh_Instance;
 Artmesh_Batch *artmesh_create(const Artmesh_Vertex *vertices, int count);
