@@ -2409,7 +2409,7 @@ void splat_render_offscreen(void) {
         if (!S.view.plain_finish) {
             rp.finish=(Splat_Vec4){{post.quantize_levels,post.quantize_dither,post.smooth_light,post.surface_noise}};
         }
-        rp.grain=(Splat_Vec4){{S.view.plain_finish ? 0.0f : post.noise_pixels,post.contact_ao,post.water_depth,post.atmo_grade}};
+        rp.grain=(Splat_Vec4){{S.view.plain_finish ? 0.0f : post.noise_pixels,0.0f,post.water_depth,post.atmo_grade}};
         rp.depth_scale.v[0]=1.0f/(2.0f*S.view.radius);
         rp.opts.v[1]*=post.dither;
         for (int k=1;k<=S.own_n;k++) rp.own[k].v[1]*=post.dither;

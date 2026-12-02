@@ -164,11 +164,11 @@ Splat_Cloud *splat_cloud_from_portrait(const uint8_t *const views[4], int img_w,
 // ordered dither act on the finished picture; smooth_light (1) blends between ramp stops;
 // surface_noise scales lit surfaces by world-space value noise; noise_pixels (0 = fixed world
 // scale) is the period of its coarse octave in art pixels.
-// contact_ao, water_depth and atmo_grade (0 = off, 1 = full) control 3D contact shadow AO,
-// Beer-Lambert water depth/shoreline shading and cool-warm atmospheric lighting contrast.
+// water_depth and atmo_grade (0 = off, 1 = full) control Beer-Lambert water depth/shoreline
+// shading and cool-warm atmospheric lighting contrast.
 typedef struct {
     float outline, ridge, bloom, grade, dither, quantize_levels, quantize_dither, smooth_light, surface_noise, noise_pixels;
-    float contact_ao, water_depth, atmo_grade;
+    float water_depth, atmo_grade;
 } Splat_Post;
 void splat_configure_post(Splat_Post settings);
 bool splat_post_enabled(void);

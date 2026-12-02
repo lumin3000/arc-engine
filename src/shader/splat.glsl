@@ -735,7 +735,7 @@ layout(binding=1) uniform fs_resolve_params {
     vec4 bloom_grid;  // x, y = offset (0..3) of the world-anchored bloom blocks in native pixels
     vec4 own[16]; // own palette k (1..15): x = size, y = dither
     vec4 finish;  // x = quantise steps a channel (0 = off), y = its dither, z = 1: continuous ramp light, w = surface noise
-    vec4 grain;   // x = coarse noise period in art pixels, y = contact AO, z = water depth, w = atmosphere grade
+    vec4 grain;   // x = coarse noise period in art pixels, y = unused, z = water depth, w = atmosphere grade
 };
 @image_sample_type u_scene unfilterable_float
 layout(binding=0) uniform texture2D u_scene;
@@ -854,54 +854,7 @@ vec4 sampleEnvField(vec2 xz) {
     vec4 c11 = texelFetch(sampler2D(u_snow, u_smp), ivec2(i1.x, i1.y), 0);
     return mix(mix(c00, c10, t.x), mix(c01, c11, t.x), t.y);
 }
-float computeContactAO(ivec2 fp, vec3 world, vec3 n, mat3 toWorld) {
-    float pxPerCell = 1.0 / max(reconstruct.x, 0.005);
-    int r1 = clamp(int(floor(pxPerCell * 0.26 + 0.5)), 1, 5);
-    int r2 = clamp(int(floor(pxPerCell * 0.62 + 0.5)), 2, 10);
-    int r1d = max(1, (r1 * 7 + 5) / 10);
-    int r2d = max(1, (r2 * 7 + 5) / 10);
-    ivec2 offs[12] = ivec2[12](
-        ivec2(r1, 0), ivec2(-r1, 0), ivec2(0, r1), ivec2(0, -r1),
-        ivec2(r1d, r1d), ivec2(-r1d, r1d), ivec2(r1d, -r1d), ivec2(-r1d, -r1d),
-        ivec2(r2, 0), ivec2(-r2, 0), ivec2(0, r2), ivec2(0, -r2)
-    );
-    ivec2 lim = ivec2(size.xy) - 1;
-    bool horiz = n.y > 0.65;
-    float sum = 0.0;
-    for (int i = 0; i < 12; i++) {
-        ivec2 qfp = clamp(fp + offs[i], ivec2(0), lim);
-        vec4 qs = texelFetch(sampler2D(u_surface, u_smp), qfp, 0);
-        if (qs.w < 0.5) continue;
-        ivec2 qp = ivec2(qfp.x, opts.z > 0.5 ? int(size.y) - 1 - qfp.y : qfp.y);
-        vec3 qw = reconstructWorld(qp, qs.z, toWorld);
-        vec3 dv = qw - world;
-        if (horiz) {
-            float hd = length(dv.xz);
-            if (dv.y > 0.07 && dv.y < 3.0 && hd < 1.05) {
-                float hw = smoothstep(0.07, 0.40, dv.y);
-                float dw = 1.0 - smoothstep(0.05, 1.05, hd);
-                float ringW = i < 8 ? 1.35 : 0.78;
-                sum += hw * dw * ringW;
-            }
-        } else {
-            float d3 = length(dv);
-            if (d3 < 0.55) {
-                vec3 qn = normalize(toWorld * vec3(qs.xy, sqrt(max(0.0, 1.0 - dot(qs.xy, qs.xy)))));
-                if (dot(n, qn) < 0.55) {
-                    sum += 0.65 * (1.0 - smoothstep(0.04, 0.55, d3));
-                }
-            }
-        }
-    }
-    // Subtle base grounding on vertical wall/hull bottoms meeting ground or waterline.
-    if (!horiz) {
-        float nearGround = 1.0 - smoothstep(0.0, 0.24, abs(world.y));
-        float nearWater = 1.0 - smoothstep(0.0, 0.24, abs(world.y + 0.55));
-        sum += max(nearGround, nearWater) * 0.75;
-    }
-    return clamp(sum * 0.22, 0.0, 0.64) * grain.y;
-}
-vec3 daylightColor(vec3 base,int ownPalette,ivec2 pixel,ivec2 fp,vec4 surface){
+vec3 daylightColor(vec3 base,int ownPalette,ivec2 pixel,vec4 surface){
     bool isNatural = surface.w==NATURAL_GROUND;
     bool isWater = surface.w==WATER_SURFACE && grain.z>0.0;
     if(surface.w==NATURAL_GROUND || surface.w==WATER_SURFACE) surface.w=1.0;
@@ -932,7 +885,6 @@ vec3 daylightColor(vec3 base,int ownPalette,ivec2 pixel,ivec2 fp,vec4 surface){
     vec3 lamps=fragmentLamps(world,n);
     float lampLevel=max(lamps.r,max(lamps.g,lamps.b));
     float daylight=sunVector.w;
-    float contactAO = grain.y > 0.0 ? computeContactAO(fp, world, n, toWorld) : 0.0;
     float level=sunLevel(n,sunShare)+lampLevel*.63;
     // Authored materials name their ramp; older geometry starts at its nearest base colour.
     int mat=surface.w>=2.0 ? int(floor(surface.w))-2 : pixelNearest(base,false,0);
@@ -982,8 +934,8 @@ vec3 daylightColor(vec3 base,int ownPalette,ivec2 pixel,ivec2 fp,vec4 surface){
         wCol *= lightMod;
         wCol += vec3(0.46, 0.60, 0.66) * (0.04 + 0.08 * waterShimmer) * (0.30 + 0.70 * daylight) * sunShare;
         float shoreFoam = smoothstep(0.11, 0.015, wDepth) * smoothstep(0.25, 0.82, 0.5 + 0.5 * sin(world.x * 1.8 + world.z * 1.7 + t * 0.75));
-        float occDark = clamp(max(wOcc * 0.54, contactAO * 0.85), 0.0, 0.66);
-        wCol *= mix(vec3(1.0), vec3(0.40, 0.49, 0.62), occDark);
+        float occDark = clamp(wOcc * 0.45, 0.0, 0.52);
+        wCol *= mix(vec3(1.0), vec3(0.45, 0.54, 0.65), occDark);
         wCol = mix(wCol, vec3(0.75, 0.81, 0.79) * (0.38 + 0.62 * daylight), shoreFoam * 0.30 * (1.0 - wOcc * 0.70));
         col = mix(col, wCol, grain.z);
     } else if(finish.w>0.0){
@@ -1006,14 +958,8 @@ vec3 daylightColor(vec3 base,int ownPalette,ivec2 pixel,ivec2 fp,vec4 surface){
     col*=1.0-.21*wet;
 
     if (grain.w <= 0.0) {
-        if (contactAO > 0.0 && !isWater) col *= mix(vec3(1.0), vec3(0.50, 0.54, 0.62), contactAO);
         col=mix(col,skyTint.rgb,skyTint.a*(1.0-min(lampLevel,1.0)));
         return col+min(lamps,vec3(1.4))*(.13+.38*col);
-    }
-
-    // Grounded cool-tinted contact shadow AO on non-water geometry (water already applied occDark).
-    if (!isWater && contactAO > 0.0) {
-        col *= mix(vec3(1.0), vec3(0.45, 0.51, 0.63), contactAO);
     }
 
     // Cool-warm atmospheric lighting split across day, twilight, and night.
@@ -1035,7 +981,7 @@ vec3 daylightColor(vec3 base,int ownPalette,ivec2 pixel,ivec2 fp,vec4 surface){
     if (duskAmt > 0.01) {
         vec3 lowSun = normalize(vec3(sunVector.x, max(0.35, sunVector.y), sunVector.z));
         float sunFace = clamp(0.25 + 0.75 * max(dot(n, lowSun), 0.0), 0.0, 1.0);
-        float coolShare = isWater ? 0.82 : clamp(0.20 + 0.58 * contactAO + 0.36 * (1.0 - sunFace), 0.0, 0.86);
+        float coolShare = isWater ? 0.82 : clamp(0.20 + 0.42 * (1.0 - sunFace), 0.0, 0.80);
         vec3 twilightMul = mix(vec3(1.18, 0.78, 0.48), vec3(0.34, 0.48, 0.78), coolShare);
         col *= mix(vec3(1.0), twilightMul, duskAmt * 0.88 * grain.w);
         if (isWater) {
@@ -1159,12 +1105,12 @@ void main() {
         if(meta.b>.5 && meta.g*255.0/meta.b-float(k*8)>1.5) c=lit_palette(c,native);
     }
 #ifdef ART_POST
-    if(reconstruct.w>.5 && !clear) c=daylightColor(c,k,p,fp,surface);
+    if(reconstruct.w>.5 && !clear) c=daylightColor(c,k,p,surface);
 #ifdef SOFT_LAYER
     if (layer.a > 0.0) {
         vec3 ink = layer.rgb / layer.a;
         vec4 receiver = texelFetch(sampler2D(u_layer_surface,u_smp),fp,0);
-        if (reconstruct.w > .5) ink = daylightColor(ink, 0, p, fp, receiver);
+        if (reconstruct.w > .5) ink = daylightColor(ink, 0, p, receiver);
         if (receiver.w >= 2.0 && receiver.w < 126.0) {
             // Explicit material inks dither between the two lit surfaces. A global
             // nearest-colour search can introduce a third material at their edge.
