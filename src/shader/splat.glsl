@@ -735,7 +735,7 @@ layout(binding=1) uniform fs_resolve_params {
     vec4 bloom_grid;  // x, y = offset (0..3) of the world-anchored bloom blocks in native pixels
     vec4 own[16]; // own palette k (1..15): x = size, y = dither
     vec4 finish;  // x = quantise steps a channel (0 = off), y = its dither, z = 1: continuous ramp light, w = surface noise
-    vec4 grain;   // x = coarse noise period in art pixels, y = unused, z = water depth, w = atmosphere grade
+    vec4 grain;   // x = coarse noise period in art pixels, y = 1: bypass 64-colour world palette, z = water depth, w = atmosphere grade
 };
 @image_sample_type u_scene unfilterable_float
 layout(binding=0) uniform texture2D u_scene;
@@ -886,28 +886,32 @@ vec3 daylightColor(vec3 base,int ownPalette,ivec2 pixel,vec4 surface){
     float lampLevel=max(lamps.r,max(lamps.g,lamps.b));
     float daylight=sunVector.w;
     float level=sunLevel(n,sunShare)+lampLevel*.63;
-    // Authored materials name their ramp; older geometry starts at its nearest base colour.
-    int mat=surface.w>=2.0 ? int(floor(surface.w))-2 : pixelNearest(base,false,0);
-    vec4 row=ramps[clamp(mat,0,63)];
-    vec3 ramp=row.xyz;
-    // Captured delta mode: the reference sun is calibrated to the middle stop.
-    // Static v2 dabs carry their reference stop in the fractional part of the tag.
-    float packedStop=fract(surface.w)*8.0;
-    float stop=packedStop>.5 ? packedStop-1.0 : row.w;
-    if(surface.w>=2.0) level+=(stop-1.0)/3.0;
-    int stepIndex=int(clamp(floor(level*3.0),0.0,2.0));
     vec3 col;
-    if(finish.z>.5){
-        // Each stop is centred on its band, so the blend passes through the stepped colours.
-        float stops=clamp(level*3.0-.5,0.0,2.0);
-        int low=int(floor(stops));
-        if(ownPalette==0) col=mix(pixelMapped(0,int(ramp[low]+.5)),pixelMapped(0,int(ramp[min(low+1,2)]+.5)),fract(stops));
-        else col=base*(.67+.53*level);
+    if (grain.y > 0.5) {
+        col = base * (.67 + .53 * level);
+    } else {
+        // Authored materials name their ramp; older geometry starts at its nearest base colour.
+        int mat=surface.w>=2.0 ? int(floor(surface.w))-2 : pixelNearest(base,false,0);
+        vec4 row=ramps[clamp(mat,0,63)];
+        vec3 ramp=row.xyz;
+        // Captured delta mode: the reference sun is calibrated to the middle stop.
+        // Static v2 dabs carry their reference stop in the fractional part of the tag.
+        float packedStop=fract(surface.w)*8.0;
+        float stop=packedStop>.5 ? packedStop-1.0 : row.w;
+        if(surface.w>=2.0) level+=(stop-1.0)/3.0;
+        int stepIndex=int(clamp(floor(level*3.0),0.0,2.0));
+        if(finish.z>.5){
+            // Each stop is centred on its band, so the blend passes through the stepped colours.
+            float stops=clamp(level*3.0-.5,0.0,2.0);
+            int low=int(floor(stops));
+            if(ownPalette==0) col=mix(pixelMapped(0,int(ramp[low]+.5)),pixelMapped(0,int(ramp[min(low+1,2)]+.5)),fract(stops));
+            else col=base*(.67+.53*level);
+        }
+        else if(ownPalette==0) col=pixelMapped(0,int(ramp[stepIndex]+.5));
+        else col=pixelMapped(ownPalette,pixelNearest(base*(.67+.53*level),false,ownPalette));
+        float painted=paintedWeight(surface.w);
+        col=mix(col,base*(.67+.53*level),painted);
     }
-    else if(ownPalette==0) col=pixelMapped(0,int(ramp[stepIndex]+.5));
-    else col=pixelMapped(ownPalette,pixelNearest(base*(.67+.53*level),false,ownPalette));
-    float painted=paintedWeight(surface.w);
-    col=mix(col,base*(.67+.53*level),painted);
 
     vec4 env = (grain.z > 0.0) ? sampleEnvField(world.xz) : vec4(0.0);
     float waterShimmer = 0.0;
@@ -1029,8 +1033,13 @@ float bayer(int i) {
 void main() {
     ivec2 fp = ivec2(gl_FragCoord.xy);
     ivec2 p = ivec2(fp.x, opts.z > 0.5 ? int(size.y) - 1 - fp.y : fp.y);
+    bool bypassPalette = false;
+#ifdef ART_POST
+    bypassPalette = grain.y > 0.5;
+#endif
     // labels number the colours of every palette apart: palette * 64 + colour
     vec3 samples[4]; int labels[4]; int owns[4]; bool solid[4]; float coverage = 0.0;
+    vec3 solidSum = vec3(0.0);
     for (int i = 0; i < 4; i++) {
         ivec2 q = stor(clampS(p * 2 + ivec2(i & 1, i >> 1)), size.w);
         samples[i] = texelFetch(sampler2D(u_scene, u_smp), q, 0).rgb;
@@ -1041,16 +1050,18 @@ void main() {
         vec4 dq = texelFetch(sampler2D(u_depth, u_smp), q, 0);
         solid[i] = dq.r < 0.995;
         owns[i] = ownOf(dq);
-        labels[i] = owns[i] * 64 + pixelNearest(samples[i], solid[i], owns[i]);
-        if (solid[i]) coverage += 0.25;
+        labels[i] = bypassPalette ? (solid[i] ? 0 : -1) : (owns[i] * 64 + pixelNearest(samples[i], solid[i], owns[i]));
+        if (solid[i]) { coverage += 0.25; solidSum += samples[i]; }
     }
     // the pixel takes an own palette, and its dither, when at least two of its four samples do
     int k = 0;
-    for (int i = 0; i < 4; i++) {
-        if (owns[i] == 0) continue;
-        int n = 0;
-        for (int j = 0; j < 4; j++) if (owns[j] == owns[i]) n++;
-        if (n >= 2) k = owns[i];
+    if (!bypassPalette) {
+        for (int i = 0; i < 4; i++) {
+            if (owns[i] == 0) continue;
+            int n = 0;
+            for (int j = 0; j < 4; j++) if (owns[j] == owns[i]) n++;
+            if (n >= 2) k = owns[i];
+        }
     }
     vec3 native = texelFetch(sampler2D(u_native, u_smp), stor(p, size.y), 0).rgb;
 #ifdef SOFT_LAYER
@@ -1067,25 +1078,31 @@ void main() {
     bool waterSurface = surface.w==WATER_SURFACE && grain.z>0.0;
     if(surface.w==NATURAL_GROUND || waterSurface) noise=0.0;
 #endif
-    vec3 c = pixelMapped(k, pixelNearest(clamp(native + noise, 0.0, 1.0), false, k));
+    vec3 c = bypassPalette ? native : pixelMapped(k, pixelNearest(clamp(native + noise, 0.0, 1.0), false, k));
 #ifdef ART_POST
     // Keep short ink strokes and the surrounding skin in separate value bands.
     float painted=paintedWeight(surface.w);
-    c=mix(c,native,painted);
+    if (!bypassPalette) {
+        c=mix(c,native,painted);
+    }
 #endif
     int best = -1, score = 0;
-    for (int i = 0; i < 4; i++) {
-        if (!solid[i]) continue;
-        int n = 0;
-        for (int j = 0; j < 4; j++) if (solid[j] && labels[j] == labels[i]) n++;
-        if (n > score) { best = labels[i]; score = n; }
+    if (!bypassPalette) {
+        for (int i = 0; i < 4; i++) {
+            if (!solid[i]) continue;
+            int n = 0;
+            for (int j = 0; j < 4; j++) if (solid[j] && labels[j] == labels[i]) n++;
+            if (n > score) { best = labels[i]; score = n; }
+        }
+    } else if (coverage > 0.0) {
+        best = 0;
     }
     bool clear = phase.w > 0.5 && best < 0;
     if (best >= 0) {
         bool outer = coverage < 1.0 || max(max(pixelDepth(p - ivec2(1, 0)), pixelDepth(p + ivec2(1, 0))),
             max(pixelDepth(p - ivec2(0, 1)), pixelDepth(p + ivec2(0, 1)))) >= 0.995;
         if (outer) {
-            vec3 body = pixelMapped(best / 64, best % 64);
+            vec3 body = bypassPalette ? (solidSum / (coverage * 4.0)) : pixelMapped(best / 64, best % 64);
             vec3 tone = body * 0.64;
             tone = min(vec3(1.0), tone * max(1.0, 0.12 / max(dot(tone, vec3(0.30, 0.55, 0.15)), 0.001)));
             vec3 edge = mix(body, tone, 0.65);
@@ -1117,6 +1134,8 @@ void main() {
             float threshold = (bayer((dp.x & 3) + ((dp.y & 3) << 2)) + .5) / 16.0;
             // Sub-visible tails leave the underlying face unchanged after quantization.
             if (clear || layer.a > .5 + .30 * (threshold - .5)) c = ink;
+        } else if (bypassPalette) {
+            c = clear ? ink : mix(c, ink, layer.a);
         } else {
             c = pixelMapped(0,pixelNearest(clamp((clear ? ink : mix(c,ink,layer.a)) + noise,0.0,1.0),false,0));
         }
@@ -1343,6 +1362,7 @@ void main() {
     frag_surface=vec4(frag_geometry.rg*2.0-1.0,2.0*mesh_depth-1.0,mesh_material);
 #endif
     vec3 albedo = vec3(1.0);
+    float sclera = 0.0;
     if (mesh_uv.z > .5) {
         vec4 tile = texture(sampler2D(mesh_albedo,mesh_sampler),mesh_uv.xy);
         // Optional alternate luminance in atlas alpha; the instance supplies its
@@ -1350,8 +1370,20 @@ void main() {
         vec3 alternate = value_tint.rgb * (tile.a * (255.0/128.0))
                        + .65 * max(tile.rgb - value_tint.rgb, vec3(0.0));
         albedo = mix(tile.rgb, alternate, value_tint.a);
+        // Keep neutral face pixels (sclera, shaded sclera, iris, lashes, brows; relSat ~0
+        // vs skin relSat ~0.45) neutral instead of multiplying them by the warm-base skin
+        // channel ratio (which turns light-skinned eyes/sclera blue-cyan).
+        float cmin = min(tile.r, min(tile.g, tile.b));
+        float cmax = max(tile.r, max(tile.g, tile.b));
+        float relSat = (cmax - cmin) / max(cmax, 0.001);
+        sclera = 1.0 - smoothstep(0.10, 0.32, relSat);
     }
-    frag_color = vec4(mesh_color * albedo,1);
+    vec3 baseCol = mesh_color * albedo;
+    if (sclera > 0.0) {
+        vec3 neutralWhite = albedo * clamp(min(mesh_color.r, min(mesh_color.g, mesh_color.b)), 0.78, 1.0);
+        baseCol = mix(baseCol, neutralWhite, sclera);
+    }
+    frag_color = vec4(baseCol,1);
     if(facet_lit>.5){
         vec3 normal=normalize(cross(dFdx(facet_position),dFdy(facet_position)));
         normal=normal.z<0.0 ? -normal : normal;

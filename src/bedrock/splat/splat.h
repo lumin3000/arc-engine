@@ -69,6 +69,7 @@ typedef struct Splat_View {
     float lamp_seconds, lamp_height; // local light animation clock and emitter elevation
     bool disable_sun_shadows; // keep directional and local lighting when cast shadows are off
     bool plain_finish;  // leave out the optional finish of Splat_Post for this frame
+    bool bypass_palette; // keep continuous RGB instead of resolving against the 64-colour world palette
 } Splat_View;
 
 typedef enum {
