@@ -857,6 +857,8 @@ vec4 sampleEnvField(vec2 xz) {
 vec3 daylightColor(vec3 base,int ownPalette,ivec2 pixel,vec4 surface){
     bool isNatural = surface.w==NATURAL_GROUND;
     bool isWater = surface.w==WATER_SURFACE && grain.z>0.0;
+    bool isFace = (surface.w>=.5 && surface.w<.999) || (surface.w>1.65 && surface.w<1.95);
+    bool isCrew = isFace || (surface.w>1.35 && surface.w<1.65);
     if(surface.w==NATURAL_GROUND || surface.w==WATER_SURFACE) surface.w=1.0;
     if(surface.w<.5 || surface.w>126.0) return base;
     mat3 toWorld=transpose(mat3(camera));
@@ -885,7 +887,19 @@ vec3 daylightColor(vec3 base,int ownPalette,ivec2 pixel,vec4 surface){
     vec3 lamps=fragmentLamps(world,n);
     float lampLevel=max(lamps.r,max(lamps.g,lamps.b));
     float daylight=sunVector.w;
-    float level=sunLevel(n,sunShare)+lampLevel*.63;
+    float ndotl=dot(n,sunVector.xyz);
+    float level;
+    if (isFace) {
+        // Soft wrap diffuse + sky fill so vertical character faces stay bright, warm and sculpted
+        // without double-darkening from forward facet lighting or blowing out near daytime fires.
+        float wrap=clamp((ndotl+.62)/1.62,0.0,1.0);
+        level=min(.84,.20+.16*(.5+.5*n.y)+.42*daylight*sunShare*wrap+lampLevel*.48);
+    } else if (isCrew) {
+        float wrap=clamp((ndotl+.42)/1.42,0.0,1.0);
+        level=min(.78,.14+.16*(.5+.5*n.y)+.44*daylight*sunShare*wrap+lampLevel*.48);
+    } else {
+        level=sunLevel(n,sunShare)+lampLevel*.63;
+    }
     vec3 col;
     if (grain.y > 0.5) {
         col = base * (.67 + .53 * level);
@@ -942,7 +956,7 @@ vec3 daylightColor(vec3 base,int ownPalette,ivec2 pixel,vec4 surface){
         wCol *= mix(vec3(1.0), vec3(0.45, 0.54, 0.65), occDark);
         wCol = mix(wCol, vec3(0.75, 0.81, 0.79) * (0.38 + 0.62 * daylight), shoreFoam * 0.30 * (1.0 - wOcc * 0.70));
         col = mix(col, wCol, grain.z);
-    } else if(finish.w>0.0){
+    } else if(finish.w>0.0 && !isFace){
         // A power-of-two scale keeps the pattern fixed to the world between zoom octaves.
         float scale=grain.x>0.0 ? exp2(floor(log2(.5/(reconstruct.x*grain.x))+.5)) : 1.0;
         col*=1.0+(.6*grainNoise(world*2.0*scale)+.4*grainNoise(world*5.8*scale+7.3)-.5)*finish.w;
@@ -973,11 +987,22 @@ vec3 daylightColor(vec3 base,int ownPalette,ivec2 pixel,vec4 surface){
 
     // Subtle warm sunlit / cool shaded split in daylight + slightly grounded bright midtones.
     if (daylight > 0.02) {
-        float sunFace = clamp(dot(n, sunVector.xyz), 0.0, 1.0) * sunShare;
-        vec3 daySplit = mix(vec3(0.90, 0.94, 1.03), vec3(1.03, 1.00, 0.95), sunFace);
-        col *= mix(vec3(1.0), daySplit, daylight * 0.45 * grain.w);
-        if (!isWater) {
-            col = mix(col, pow(max(col, vec3(0.001)), vec3(1.06)), 0.45 * daylight * grain.w);
+        if (isFace) {
+            // Keep skin shadows subtly rosy/warm (subsurface warmth) instead of cold green-blue.
+            float faceSun = clamp((ndotl + 0.55) / 1.55, 0.0, 1.0) * sunShare;
+            vec3 faceSplit = mix(vec3(1.02, 0.95, 0.92), vec3(1.02, 0.99, 0.96), faceSun);
+            col *= mix(vec3(1.0), faceSplit, daylight * 0.35 * grain.w);
+        } else if (isCrew) {
+            float crewSun = clamp((ndotl + 0.40) / 1.40, 0.0, 1.0) * sunShare;
+            vec3 crewSplit = mix(vec3(0.97, 0.96, 0.99), vec3(1.03, 1.00, 0.96), crewSun);
+            col *= mix(vec3(1.0), crewSplit, daylight * 0.35 * grain.w);
+        } else {
+            float sunFace = clamp(ndotl, 0.0, 1.0) * sunShare;
+            vec3 daySplit = mix(vec3(0.90, 0.94, 1.03), vec3(1.03, 1.00, 0.95), sunFace);
+            col *= mix(vec3(1.0), daySplit, daylight * 0.45 * grain.w);
+            if (!isWater) {
+                col = mix(col, pow(max(col, vec3(0.001)), vec3(1.06)), 0.45 * daylight * grain.w);
+            }
         }
     }
 
@@ -1007,6 +1032,8 @@ vec3 daylightColor(vec3 base,int ownPalette,ivec2 pixel,vec4 surface){
     vec3 warmLamp = min(lamps, vec3(1.35)) * vec3(1.10, 0.74, 0.38);
     if (isWater) {
         col += warmLamp * (0.28 + 0.38 * waterShimmer);
+    } else if (isCrew) {
+        col += warmLamp * (0.12 + 0.24 * col) * mix(1.0, 0.35, daylight);
     } else {
         col += warmLamp * (0.14 + 0.30 * col);
     }
@@ -1323,8 +1350,8 @@ void main() {
     mesh_color = mix(textured ? face*color.b : color.rgb*face, backdrop.rgb, backdrop.a);
 #ifdef ART_POST
     mesh_view_position=mat3(view)*world;
-    mesh_material=tag>=251.0 && tag<=254.0 ? 1.0 : color.a>.99 ? 127.0 : (color.a*255.0>=3.0 ? round(color.a*255.0)-1.0 : 1.0);
-    if (textured) mesh_material = 1.0 - .5*value_tint.a;
+    mesh_material=tag>=251.0 && tag<=254.0 ? 1.5 : color.a>.99 ? 127.0 : (color.a*255.0>=3.0 ? round(color.a*255.0)-1.0 : 1.0);
+    if (textured) mesh_material = value_tint.a > 0.001 ? (1.0 - .5*value_tint.a) : 1.75;
 #endif
     project_surface(world, mesh_depth);
 }
@@ -1384,12 +1411,14 @@ void main() {
         baseCol = mix(baseCol, neutralWhite, sclera);
     }
     frag_color = vec4(baseCol,1);
+#ifndef ART_POST
     if(facet_lit>.5){
         vec3 normal=normalize(cross(dFdx(facet_position),dFdy(facet_position)));
         normal=normal.z<0.0 ? -normal : normal;
         float diffuse=max(0.0,dot(normal,normalize(vec3(-.55,.77,.39))));
         frag_color.rgb*=.62+.54*diffuse;
     }
+#endif
     frag_depth = vec4(mesh_depth,0,0,1);
 }
 @end
