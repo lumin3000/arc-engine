@@ -1338,20 +1338,28 @@ out float mesh_depth;
 void main() {
     vec4 local = vec4(position, 1);
     vec3 world = vec3(dot(row0,local),dot(row1,local),dot(row2,local));
-    vec3 face = color.a < 0.5/255.0 ? top.rgb : color.a < 1.5/255.0 ? lit.rgb : shade.rgb;
-    bool textured = abs(color.a*255.0-254.0)<0.25;
-    mesh_uv = vec3(color.rg, textured ? 1.0 : 0.0);
+    float tag = round(color.a * 255.0);
+    bool textured = tag == 254.0;
+    vec3 face = (tag == 0.0 || tag == 249.0) ? top.rgb
+              : (tag == 1.0 || tag == 250.0) ? lit.rgb
+              : tag == 248.0 ? vec3(1.0)
+              : shade.rgb;
+    vec2 uv = color.rg;
+    if (textured) {
+        vec2 grid = max(vec2(1.0), round(top.ba * 255.0));
+        uv = (round(top.rg * 255.0) + clamp(color.rg, 0.002, 0.998)) / grid;
+    }
+    mesh_uv = vec3(uv, textured ? 1.0 : 0.0);
     value_tint = vec4(lit.rgb, 1.0 - lit.a);
-    float tag=round(color.a*255.0);
-    if(tag==252.0)face*=8.0;
-    else if(tag==253.0 || textured)face*=4.0;
-    facet_position=mat3(view)*world;
-    facet_lit=tag>=251.0 && tag<=254.0 ? 1.0 : 0.0;
-    mesh_color = mix(textured ? face*color.b : color.rgb*face, backdrop.rgb, backdrop.a);
+    if (tag == 252.0) face *= 8.0;
+    else if (tag == 253.0 || textured) face *= 4.0;
+    facet_position = mat3(view) * world;
+    facet_lit = tag >= 248.0 && tag <= 254.0 ? 1.0 : 0.0;
+    mesh_color = mix(textured ? face * color.b : color.rgb * face, backdrop.rgb, backdrop.a);
 #ifdef ART_POST
-    mesh_view_position=mat3(view)*world;
-    mesh_material=tag>=251.0 && tag<=254.0 ? 1.5 : color.a>.99 ? 127.0 : (color.a*255.0>=3.0 ? round(color.a*255.0)-1.0 : 1.0);
-    if (textured) mesh_material = value_tint.a > 0.001 ? (1.0 - .5*value_tint.a) : 1.75;
+    mesh_view_position = mat3(view) * world;
+    mesh_material = tag >= 248.0 && tag <= 254.0 ? 1.5 : color.a > .99 ? 127.0 : (tag >= 3.0 ? tag - 1.0 : 1.0);
+    if (textured) mesh_material = value_tint.a > 0.001 ? (1.0 - .5 * value_tint.a) : 1.75;
 #endif
     project_surface(world, mesh_depth);
 }
