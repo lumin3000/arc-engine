@@ -8,6 +8,7 @@ typedef struct {
     uint8_t material[4]; // surface kind, snow depth, shore neighbour mask, reserved
 } ArtSurfaceVertex;
 typedef struct ArtSurface ArtSurface;
+void artsurface_atlas(const uint8_t *rgba, int size);
 ArtSurface *artsurface_create(const ArtSurfaceVertex *vertices, int count);
 void artsurface_pose(ArtSurface *surface, float x, float z, float heading, bool shown);
 void artsurface_destroy(ArtSurface *surface);

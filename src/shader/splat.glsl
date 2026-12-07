@@ -1492,6 +1492,8 @@ void main() {
 in vec3 surface_view_position;
 flat in float surface_material;
 #endif
+layout(binding=0) uniform texture2D surface_atlas;
+layout(binding=0) uniform sampler surface_sampler;
 layout(binding=1) uniform fs_artsurface_params { vec4 surface_backdrop; };
 in vec3 world;
 in vec3 c0;
@@ -1535,7 +1537,16 @@ void main() {
     float grain=roll(floor(p*12.0))-.5;
     float field=sin(dot(p,vec2(.19,.08)))+.7*cos(dot(p,vec2(-.11,.22)))+
         .32*sin(dot(p,vec2(.43,.70)))+.18*cos(dot(p,vec2(1.02,-.52)))+.08*grain;
-    if(kind==1){
+    // Packed UV and tile id reuse three unneeded colour channels on architectural faces.
+    vec2 tile_uv=c0.rg*(151.0/160.0)+4.5/160.0;
+    vec2 du=dFdx(tile_uv)/8.0, dv=dFdy(tile_uv)/8.0;
+    if(kind==14){
+        float tile=floor(c0.b*255.0+.5);
+        vec2 uv=(vec2(mod(tile,8.0),floor(tile/8.0))+tile_uv)/8.0;
+        vec4 ink=textureGrad(sampler2D(surface_atlas,surface_sampler),uv,du,dv);
+        if(ink.a<.45) discard;
+        col=ink.rgb*c1;
+    } else if(kind==1){
         int mask=int(info.z+.5);
         vec2 uv=fract(p);
         float bank=2.0;

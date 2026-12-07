@@ -22,7 +22,35 @@ static sg_shader shader;
 static void check(bool ok, const char *operation) {
     if(!ok) { LOG_ERROR("[artsurface] %s failed\n",operation); exit(1); }
 }
+// One immutable 8 x 8 sheet for cutout faces. Average nearby texels at distant zooms.
+static sg_image atlas;
+static sg_view atlas_view;
+static sg_sampler atlas_sampler;
+void artsurface_atlas(const uint8_t *rgba, int size) {
+    check(!atlas.id && rgba && size > 0, "atlas input");
+    sg_image_desc desc={.width=size,.height=size,.pixel_format=SG_PIXELFORMAT_RGBA8,.label="surface-atlas"};
+    desc.data.mip_levels[0]=(sg_range){rgba,(size_t)size*size*4};
+    desc.num_mipmaps=1;
+    const uint8_t *last=rgba;
+    for (int n=size; n>=64 && n%2==0 && desc.num_mipmaps<5; n/=2) {
+        uint8_t *next=malloc((size_t)n*n);
+        check(next!=NULL,"atlas mip allocation");
+        for(int y=0;y<n;y+=2) for(int x=0;x<n;x+=2) for(int c=0;c<4;c++){
+            const uint8_t *q=last+4*(y*n+x)+c;
+            next[(y/2*n/2+x/2)*4+c]=(uint8_t)((q[0]+q[4]+q[n*4]+q[n*4+4]+2)/4);
+        }
+        desc.data.mip_levels[desc.num_mipmaps++]=(sg_range){next,(size_t)n*n};
+        last=next;
+    }
+    atlas=sg_make_image(&desc);
+    for(int i=1;i<desc.num_mipmaps;i++) free((void *)desc.data.mip_levels[i].ptr);
+    atlas_view=sg_make_view(&(sg_view_desc){.texture.image=atlas});
+    atlas_sampler=sg_make_sampler(&(sg_sampler_desc){.min_filter=SG_FILTER_LINEAR,.mag_filter=SG_FILTER_LINEAR,
+        .mipmap_filter=SG_FILTER_LINEAR,.wrap_u=SG_WRAP_CLAMP_TO_EDGE,.wrap_v=SG_WRAP_CLAMP_TO_EDGE});
+    check(sg_query_image_state(atlas)==SG_RESOURCESTATE_VALID,"atlas upload");
+}
 static void setup(void) {
+    if (!atlas.id) { const uint8_t white[]={255,255,255,255}; artsurface_atlas(white,1); }
     shader=sg_make_shader(splat_post_enabled() ? artsurface_post_shader_desc(engine_shader_backend()) : artsurface_shader_desc(engine_shader_backend()));
     pipeline=sg_make_pipeline(&(sg_pipeline_desc){
         .shader=shader,
@@ -104,7 +132,7 @@ void artsurface_draw(const Splat_Mat4 *v, Splat_Vec4 cam, Splat_Vec4 dep, Splat_
             params.model_pose=s->pose;
             sg_apply_uniforms(UB_vs_artsurface_params,&SG_RANGE(params));
         }
-        sg_apply_bindings(&(sg_bindings){.vertex_buffers={s->geometry}});
+        sg_apply_bindings(&(sg_bindings){.vertex_buffers={s->geometry}, .views[VIEW_surface_atlas]=atlas_view, .samplers[SMP_surface_sampler]=atlas_sampler});
         sg_draw(0,s->count,1);
     }
 }
