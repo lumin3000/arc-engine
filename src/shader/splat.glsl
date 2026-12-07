@@ -1515,6 +1515,15 @@ float roll(vec2 xy) { return fract(sin(dot(xy,vec2(12.9898,78.233)))*4375.545); 
 bool seam(float coord, float span, float period, float width) {
     return period >= SEAM_MIN_GAP*span && mod(coord,period) < max(width,span);
 }
+// How much of a pixel a family of marks covers: marks every `period` along `coord`, `width` wide.
+// While neighbouring marks stay MARK_MIN_GAP pixels apart each one is drawn whole (at least one
+// pixel wide); closer than that the family becomes its even share of the face, so a distant
+// lattice turns into one steady tone instead of stripes.
+#define MARK_MIN_GAP 3.0
+float mark_cover(float coord, float span, float period, float width) {
+    if(period < MARK_MIN_GAP*span) return width/period;
+    return mod(coord,period) < max(width,span) ? 1.0 : 0.0;
+}
 void main() {
 #ifdef ART_POST
     frag_geometry=pack_surface(surface_view_position,surface_depth);
@@ -1553,6 +1562,23 @@ void main() {
             if(seam(world.y,fwidth(world.y),.575,.01955) || seam(side+course,side_span,2.0,.018)) col*=.89;
         }
         if(kind==8 && seam(side,side_span,.25,.015)) col*=.82;
+        // 9 square lattice, 10 close upright bars, 11 level slats, 12 diamond lattice, 13 herringbone
+        // weave: the marks take the dark tone, the face keeps the base tone
+        if(kind>=9){
+            float up=world.y, up_span=fwidth(up);
+            float cover;
+            if(kind==9) cover=max(mark_cover(side,side_span,.2,.03),mark_cover(up,up_span,.2,.03));
+            else if(kind==10) cover=mark_cover(side,side_span,.125,.05);
+            else if(kind==11) cover=mark_cover(up,up_span,.16,.05);
+            else if(kind==12){
+                float rise=side+up, fall=side-up;
+                cover=max(mark_cover(rise,side_span+up_span,.28,.04),mark_cover(fall,side_span+up_span,.28,.04));
+            } else {
+                float slant=mod(floor(side/.25),2.0)<1.0 ? side+up : side-up;
+                cover=mark_cover(slant,side_span+up_span,.125,.04);
+            }
+            col=mix(col,c0,cover);
+        }
     } else if(kind==5){
         col=mix(c0,c2,clamp(1.0+world.y,0.0,1.0));
     } else if(kind!=0){
