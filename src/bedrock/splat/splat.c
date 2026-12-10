@@ -689,10 +689,19 @@ Splat_View splat_view_oblique(float k, const float target[3], float art_world, i
 
 static bool post_enabled, live_sun;
 static Splat_Vec4 material_ramps[64];
-// The sun's shadow map uses only the lighting-surface slot (one R16F caster depth) and the
-// hardware depth of a target.
-static Splat_Target shadow_map;
-static sg_pipeline cast_pip, skin_cast_pip;
+// Both caster layers share the projection retained with immutable geometry.
+enum { STATIC_SHADOW_SIDE = 1536, DYNAMIC_SHADOW_SIDE = 1024 };
+static Splat_Target static_shadow, dynamic_shadow;
+static uint64_t static_generation, shadow_redraws, shadow_dynamic_frames;
+static struct {
+    Splat_View light;
+    float need, slope_x, slope_z;
+    int offset_x, offset_y; // address of logical texel (0,0), lower-left convention
+    uint64_t generation;
+    bool valid;
+} shadow_cache;
+void splat_static_changed(void) { static_generation++; }
+static sg_pipeline cast_pip, skin_cast_pip, clear_shadow_pip;
 #define CASTER_NONE 1.0e4f  // as in splat.glsl
 static sg_image snow_image;
 static sg_view snow_texture;
@@ -838,6 +847,7 @@ static void target_make(Splat_Target *t, int w, int h, const char *label) {
 
 static void ensure_targets(int aw, int ah) {
     if (S.art_w == aw && S.art_h == ah) return;
+    shadow_cache.valid=false;
     for (int i = 0; i < 2; i++) {
         Splat_Layer *layer = &S.layers[i];
         if (layer->color.id) {
@@ -1153,6 +1163,11 @@ void splat_init(void) {
         memset(cast.colors, 0, sizeof cast.colors);
         cast.colors[0].pixel_format = SG_PIXELFORMAT_R16F;
         cast.label = "splat-cast-pipeline";
+        clear_shadow_pip = sg_make_pipeline(&(sg_pipeline_desc){
+            .shader=sg_make_shader(clear_shadow_shader_desc(engine_shader_backend())),
+            .primitive_type=SG_PRIMITIVETYPE_TRIANGLE_STRIP, .color_count=1,
+            .colors={{.pixel_format=SG_PIXELFORMAT_R16F}}, .depth.pixel_format=SG_PIXELFORMAT_DEPTH,
+            .sample_count=1, .label="clear-shadow-strip"});
         cast_pip = sg_make_pipeline(&cast);
         sg_pipeline_desc skin_cast = skin_desc;
         skin_cast.shader = sg_make_shader(splat_skin_cast_shader_desc(engine_shader_backend()));
@@ -1271,6 +1286,7 @@ static void emit_sorted(const float *src, const Sort_Item *items, uint32_t n, fl
 
 // drops the static cloud, whichever form it has
 static void static_clear(void) {
+    splat_static_changed();
     if (S.world) {
         for (int k = 0; k < S.world_nx * S.world_nz; k++)
             if (S.world[k].live) sg_destroy_buffer(S.world[k].buf);
@@ -1745,6 +1761,7 @@ void splat_world_set_chunk(int cx, int cz, Splat_Chunk_Baked *B) {
     if (!S.world) SPLAT_FATAL("[splat] splat_world_set_chunk without a world\n");
     if (cx < 0 || cz < 0 || cx >= S.world_nx || cz >= S.world_nz) SPLAT_FATAL("[splat] chunk %d,%d outside the world grid\n", cx, cz);
     Splat_World_Chunk *w = &S.world[cz * S.world_nx + cx];
+    if (w->live || B->bytes) splat_static_changed();
     if (w->live) {
         sg_destroy_buffer(w->buf);
         S.count -= w->placed;
@@ -1792,7 +1809,10 @@ static sg_buffer skin_model_buffer(const Splat_Cloud *c) {
             SPLAT_FATAL("[splat] skinned model splat %u has bone %g/%g of %u\n", i, d[12], d[13], c->bone_n);
     }
     if (S.pal_n == 0) splat_set_palette(c->pal, (int)c->pal_n);
-    if (c->radius > S.scene_radius) S.scene_radius = c->radius;
+    if (c->radius > S.scene_radius) {
+        S.scene_radius = c->radius;
+        splat_static_changed();
+    }
     return sg_make_buffer(&(sg_buffer_desc){
         .usage = {.vertex_buffer = true, .immutable = true},
         .data = {.ptr = c->data, .size = (size_t)c->count * SPLAT_FLOATS * 4},
@@ -2187,8 +2207,25 @@ static void draw_layer(Splat_Layer *layer, const Splat_Target *t, const vs_splat
 static Splat_EffectDraw effect_draw;
 void splat_set_effect_draw(Splat_EffectDraw draw) { effect_draw=draw; }
 
-static void draw_splats(const Splat_Target *t, const Splat_Detail *detail, const Splat_View *v) {
-    const bool casting=(t==&shadow_map);
+static void begin_caster_pass(const Splat_Target *t, bool preserve) {
+    sg_begin_pass(&(sg_pass){
+        .action = {
+            .colors[0] = {.load_action = preserve ? SG_LOADACTION_LOAD : SG_LOADACTION_CLEAR, .clear_value = {CASTER_NONE, 0, 0, 0}},
+            .depth = {.load_action = SG_LOADACTION_CLEAR, .clear_value = 1.0f, .store_action = SG_STOREACTION_DONTCARE},
+        },
+        .attachments = {.colors = {t->surface_att}, .depth_stencil = t->zbuf_att},
+        .label = "sun-shadow-pass",
+    });
+}
+
+typedef struct {
+    int shift_x, shift_y;
+    int x0,y0,x1,y1;
+} CasterStrip;
+
+static void draw_splats(const Splat_Target *t, const Splat_Detail *detail, const Splat_View *v, const CasterStrip *strip) {
+    const bool static_cast = t == &static_shadow, dynamic_cast = t == &dynamic_shadow;
+    const bool casting = static_cast || dynamic_cast;
     // The CPU reference exposes raw samples. The post-processed world needs only the native layer.
     Splat_Layer *layer = !detail && !casting && (t == &S.native || !post_enabled)
                         ? &S.layers[t == &S.native] : NULL;
@@ -2206,9 +2243,13 @@ static void draw_splats(const Splat_Target *t, const Splat_Detail *detail, const
     const double focal = h / (2.0 * v->ortho_half_h);
     const float pitch = (float)h / v->art_h;
     p.splatOptions = (Splat_Vec4){{v->soft, pitch*v->soft_min_sigma, pitch*v->soft_max_sigma, 0}};
-    const float cx = (float)(focal*v->view[12] + w*0.5 - (detail ? detail->x : 0));
-    const float cy = (float)(focal*v->view[13] + h*0.5 - (detail ? detail->y : 0));
+    const float cx = (strip ? strip->shift_x : 0)+(float)(focal*v->view[12] + w*0.5 - (detail ? detail->x : 0));
+    const float cy = (strip ? strip->shift_y : 0)+(float)(focal*v->view[13] + h*0.5 - (detail ? detail->y : 0));
     p.cam = (Splat_Vec4){{cx, cy, (float)t->w, (float)t->h}};
+    // Cull against the exposed strip, even when it wraps to the other edge
+    // of the physical texture. Projection stays in full-target coordinates.
+    Splat_Vec4 bounds=p.cam;
+    if (strip) bounds=(Splat_Vec4){{cx-strip->x0,cy-strip->y0,strip->x1-strip->x0,strip->y1-strip->y0}};
     p.dep = (Splat_Vec4){{v->eye_dist, v->radius, (float)focal, v->near_dist}};
     const float zrad = S.scene_radius > v->radius ? S.scene_radius : v->radius;
     p.zr = (Splat_Vec4){{v->eye_dist - zrad - 1.0f, 1.0f / (2.0f * zrad + 2.0f), 0, 0}};
@@ -2225,15 +2266,7 @@ static void draw_splats(const Splat_Target *t, const Splat_Detail *detail, const
         bg = backdrop.v;
         fp.tint = backdrop;
     }
-    if (casting) sg_begin_pass(&(sg_pass){
-        .action = {
-            .colors[0] = {.load_action = SG_LOADACTION_CLEAR, .clear_value = {CASTER_NONE, 0, 0, 0}},
-            .depth = {.load_action = SG_LOADACTION_CLEAR, .clear_value = 1.0f, .store_action = SG_STOREACTION_DONTCARE},
-        },
-        .attachments = {.colors = {t->surface_att}, .depth_stencil = t->zbuf_att},
-        .label = "sun-shadow-pass",
-    });
-    else sg_begin_pass(&(sg_pass){
+    if (!casting) sg_begin_pass(&(sg_pass){
         .action = {
             .colors[0] = {.load_action = SG_LOADACTION_CLEAR, .clear_value = {bg[0], bg[1], bg[2], 0.0f}},
             .colors[1] = {.load_action = SG_LOADACTION_CLEAR, .clear_value = {1.0f, 0.0f, 0.0f, 0.0f}},
@@ -2246,10 +2279,10 @@ static void draw_splats(const Splat_Target *t, const Splat_Detail *detail, const
         .attachments = {.colors = {t->color_att, t->depth_att, t->normal_att,t->surface_att}, .depth_stencil = t->zbuf_att},
         .label = "splat-pass",
     });
-    if (casting) artmesh_cast(&p.view, p.cam, p.dep, p.zr);
+    if (casting) artmesh_cast(&p.view, p.cam, p.dep, p.zr, dynamic_cast,bounds);
     else artmesh_draw(&p.view, p.cam, p.dep, p.zr, backdrop);
     if (effect_draw && !casting) effect_draw(v,p.cam,p.dep,p.zr);
-    if (S.count) {
+    if (S.count && !dynamic_cast) {
         fp.mode = (Splat_Vec4){{v->static_cut ? 1.0f : 0.0f, 0, v->soft, 0}};
         sg_apply_pipeline(casting ? cast_pip : S.splat_pip);
         sg_apply_uniforms(UB_vs_splat_params, &SG_RANGE(p));
@@ -2258,7 +2291,7 @@ static void draw_splats(const Splat_Target *t, const Splat_Detail *detail, const
             sg_apply_bindings(&(sg_bindings){.vertex_buffers[0] = S.instances,.views[VIEW_lamp_cells]=S.lamp_tex,.samplers[SMP_lamp_smp]=S.nearest});
             const uint32_t solid = S.count - S.soft_total;
             if (solid) sg_draw(0, 4, (int)solid);
-            if (layer && S.soft_total && box_visible(S.soft_lo,S.soft_hi,v->view,focal,cx,cy,t->w,t->h))
+            if (layer && S.soft_total && box_visible(S.soft_lo,S.soft_hi,v->view,focal,bounds.v[0],bounds.v[1],(int)bounds.v[2],(int)bounds.v[3]))
                 layer_range(S.instances, solid, S.soft_total);
             S.splats_drawn = solid;
         } else {
@@ -2276,9 +2309,9 @@ static void draw_splats(const Splat_Target *t, const Splat_Detail *detail, const
                 const Splat_World_Chunk *w = S.world ? &S.world[S.world_order[c]] : NULL;
                 if (w && !w->live) continue;
                 const Splat_Chunk_Range *r = w ? &w->r : &S.chunks[c];
-                if (!r->count[lvl] || !box_visible(r->lo[lvl], r->hi[lvl], v->view, focal, cx, cy, t->w, t->h)) continue;
+                if (!r->count[lvl] || !box_visible(r->lo[lvl], r->hi[lvl], v->view, focal,bounds.v[0],bounds.v[1],(int)bounds.v[2],(int)bounds.v[3])) continue;
                 uint32_t solid = r->count[lvl] - r->soft[lvl];
-                if (layer && r->soft[lvl] && box_visible(r->soft_lo[lvl],r->soft_hi[lvl],v->view,focal,cx,cy,t->w,t->h))
+                if (layer && r->soft[lvl] && box_visible(r->soft_lo[lvl],r->soft_hi[lvl],v->view,focal,bounds.v[0],bounds.v[1],(int)bounds.v[2],(int)bounds.v[3]))
                     layer_range(w ? w->buf : S.instances, r->start[lvl] + solid, r->soft[lvl]);
                 if (!solid) continue;
                 sg_apply_bindings(&(sg_bindings){
@@ -2298,7 +2331,7 @@ static void draw_splats(const Splat_Target *t, const Splat_Detail *detail, const
             S.pass_splats[t == &S.native] = S.splats_drawn;
         }
     }
-    if (S.inst_n) {
+    if (S.inst_n && !static_cast) {
         fp.mode = (Splat_Vec4){{1, 0, v->soft, 0}};
         sg_apply_pipeline(casting ? skin_cast_pip : S.skin_pip);
         int sk = 0;
@@ -2309,7 +2342,7 @@ static void draw_splats(const Splat_Target *t, const Splat_Detail *detail, const
             const float *b = S.inst_bounds[i];
             if (b[3] > 0) {
                 const float lo[3] = {b[0] - b[3], b[1] - b[3], b[2] - b[3]}, hi[3] = {b[0] + b[3], b[1] + b[3], b[2] + b[3]};
-                if (!box_visible(lo, hi, v->view, focal, cx, cy, t->w, t->h)) continue;
+                if (!box_visible(lo, hi, v->view, focal,bounds.v[0],bounds.v[1],(int)bounds.v[2],(int)bounds.v[3])) continue;
             }
             sk++;
             sks += m->count;
@@ -2354,7 +2387,7 @@ static void draw_splats(const Splat_Target *t, const Splat_Detail *detail, const
             S.pass_skinned[t == &S.native] = sks;
         }
     }
-    sg_end_pass();
+    if (!casting) sg_end_pass();
     if (S.range_count) {
         p.zr.v[2] = p.zr.v[3] = 0;
         fp.mode = (Splat_Vec4){{0,0,0,v->footprint}};
@@ -2384,6 +2417,59 @@ static void blur_highlights(const vs_quad_params_t *quad, const int lattice[2]) 
     }
 }
 
+// The two layers have the same world-to-light matrix. Static texels occupy a
+// circular grid so a camera pan can preserve the overlap without a third image.
+static void draw_shadow_strip(int left, int bottom, int right, int top) {
+    if (left>=right || bottom>=top) return;
+    const int side=STATIC_SHADOW_SIDE;
+    for (int dy=shadow_cache.offset_y; dy>-side; dy-=side) {
+        for (int dx=shadow_cache.offset_x; dx>-side; dx-=side) {
+            const int x0=left+dx>0 ? left+dx : 0, x1=right+dx<side ? right+dx : side;
+            const int y0=bottom+dy>0 ? bottom+dy : 0, y1=top+dy<side ? top+dy : side;
+            if (x0>=x1 || y0>=y1) continue;
+            sg_apply_scissor_rect(x0,y0,x1-x0,y1-y0,false);
+            // Every exposed texel needs a fresh sentinel, including empty sky.
+            sg_apply_pipeline(clear_shadow_pip);
+            sg_draw(0,4,1);
+            draw_splats(&static_shadow,NULL,&shadow_cache.light,&(CasterStrip){dx,dy,x0,y0,x1,y1});
+        }
+    }
+}
+
+static bool retain_shadow(const float center[3], float need, float slope_x, float slope_z) {
+    if (!shadow_cache.valid || shadow_cache.generation!=static_generation ||
+        fabsf(shadow_cache.need-need)>1e-5f) return false;
+    Splat_View *light=&shadow_cache.light;
+    const int side=STATIC_SHADOW_SIDE;
+    const float texel=2*light->ortho_half_h/side;
+    // A three-unit vertical casts its tip at -3 * (sun.xz / sun.y).
+    // Bound the actual angular displacement on the ground, including at low sun.
+    if (3*hypotf(slope_x-shadow_cache.slope_x,slope_z-shadow_cache.slope_z)>.5f*texel)
+        return false;
+    float offset[3];
+    for (int axis=0; axis<3; axis++) {
+        const float *v=light->view+axis;
+        offset[axis]=v[12]+center[0]*v[0]+center[1]*v[4]+center[2]*v[8];
+    }
+    const float margin=light->ortho_half_h-need;
+    // Depth encoding must remain bit-identical throughout the retained area.
+    if (fabsf(offset[2]+light->eye_dist)>margin) return false;
+    if (fabsf(offset[0])<=margin && fabsf(offset[1])<=margin) return true;
+    if (fabsf(offset[0])>=light->ortho_half_h || fabsf(offset[1])>=light->ortho_half_h) return false;
+    const int dx=(int)roundf(offset[0]/texel), dy=(int)roundf(offset[1]/texel);
+    light->view[12]-=dx*texel;
+    light->view[13]-=dy*texel;
+    shadow_cache.offset_x=(shadow_cache.offset_x+dx+side)%side;
+    shadow_cache.offset_y=(shadow_cache.offset_y+dy+side)%side;
+    const int bottom=dy<0 ? -dy : 0, top=dy>0 ? side-dy : side;
+    begin_caster_pass(&static_shadow,true);
+    if (dy) draw_shadow_strip(0,dy<0 ? 0 : top,side,dy<0 ? bottom : side);
+    if (dx) draw_shadow_strip(dx<0 ? 0 : side-dx,bottom,dx<0 ? -dx : side,top);
+    sg_end_pass();
+    shadow_redraws++;
+    return true;
+}
+
 static void render_sun(fs_resolve_params_t *p){
     const Splat_View *eye=&S.view;
     const float angle=6.283185307f*(eye->sky_phase-.25f);
@@ -2393,21 +2479,43 @@ static void render_sun(fs_resolve_params_t *p){
     p->sunVector=(Splat_Vec4){{x/len,y/len,z/len,fminf(1,fmaxf(0,(elevation+.14f)*3))}};
     memcpy(p->camera.v,eye->view,sizeof p->camera.v);
     p->reconstruct=(Splat_Vec4){{2*eye->ortho_half_h/eye->art_h,eye->eye_dist,eye->radius,1}};
-    if (eye->disable_sun_shadows) {
-        caster_destroy(&shadow_map);
-    } else if (p->sunVector.v[3] > .01f) {
-        const float pitch=asinf(y/len), yaw=atan2f(x,z);
+    if (!eye->disable_sun_shadows && p->sunVector.v[3] > .01f) {
+        const float aspect = (float)eye->art_w / eye->art_h;
+        const float need = fmaxf(16, eye->ortho_half_h * sqrtf(1 + aspect*aspect) + 10);
         const float *v=eye->view;
         float center[3];
-        for(int i=0;i<3;i++) center[i]=-v[4*i]*v[12]-v[4*i+1]*v[13]-v[4*i+2]*(v[14]+eye->eye_dist);
-        const int side=1024;
-        const float half=fmaxf(16,eye->ortho_half_h*sqrtf(1+powf((float)eye->art_w/eye->art_h,2))+10);
-        Splat_View light=splat_view_ortho(yaw,pitch,center,2*half/side,side,side,S.scene_radius,0);
-        light.static_cut=true;
-        if(!shadow_map.w) caster_make(&shadow_map,side);
-        draw_splats(&shadow_map,NULL,&light);
-        memcpy(p->lightCamera.v,light.view,sizeof p->lightCamera.v);
-        p->shadowGrid=(Splat_Vec4){{.5f/half,light.eye_dist-light.radius,.5f/light.radius,1.f/side}};
+        for (int i=0; i<3; i++)
+            center[i]=-v[4*i]*v[12]-v[4*i+1]*v[13]-v[4*i+2]*(v[14]+eye->eye_dist);
+        if (!static_shadow.w) {
+            caster_make(&static_shadow, STATIC_SHADOW_SIDE);
+            caster_make(&dynamic_shadow, DYNAMIC_SHADOW_SIDE);
+        }
+        if (!retain_shadow(center,need,x/y,z/y)) {
+            const float half = need + fmaxf(6, .25f*need);
+            Splat_View light = splat_view_ortho(atan2f(x,z),asinf(y/len),center,
+                2*half/STATIC_SHADOW_SIDE,STATIC_SHADOW_SIDE,STATIC_SHADOW_SIDE,S.scene_radius,0);
+            light.static_cut=true;
+            begin_caster_pass(&static_shadow,false);
+            draw_splats(&static_shadow,NULL,&light,NULL);
+            sg_end_pass();
+            shadow_cache.offset_x=shadow_cache.offset_y=0;
+            shadow_cache.light=light;
+            shadow_cache.need=need;
+            shadow_cache.slope_x=x/y;
+            shadow_cache.slope_z=z/y;
+            shadow_cache.generation=static_generation;
+            shadow_cache.valid=true;
+            shadow_redraws++;
+        }
+        const Splat_View *light=&shadow_cache.light;
+        begin_caster_pass(&dynamic_shadow,false);
+        draw_splats(&dynamic_shadow,NULL,light,NULL);
+        sg_end_pass();
+        p->shadowOffset=(Splat_Vec4){{(float)shadow_cache.offset_x/STATIC_SHADOW_SIDE,
+                (sg_query_features().origin_top_left ? -1.f : 1.f)*shadow_cache.offset_y/STATIC_SHADOW_SIDE,0,0}};
+        shadow_dynamic_frames++;
+        memcpy(p->lightCamera.v,light->view,sizeof p->lightCamera.v);
+        p->shadowGrid=(Splat_Vec4){{.5f/light->ortho_half_h,light->eye_dist-light->radius,.5f/light->radius,1.f/STATIC_SHADOW_SIDE}};
     }
     const float dusk=1-fminf(1,fabsf(elevation)*3);
     p->skyTint=(Splat_Vec4){{eye->sky_tint[0],eye->sky_tint[1],eye->sky_tint[2],.60f*eye->night+.10f*dusk}};
@@ -2417,7 +2525,13 @@ static void render_sun(fs_resolve_params_t *p){
 }
 
 void splat_render_offscreen(void) {
-    if (!S.ready || !S.have_view || (S.count == 0 && S.inst_n == 0 && !artmesh_visible())) return;
+    if (!S.ready || !S.have_view) return;
+    if (S.view.disable_sun_shadows && static_shadow.w) {
+        caster_destroy(&static_shadow);
+        caster_destroy(&dynamic_shadow);
+        shadow_cache.valid=false;
+    }
+    if (S.count == 0 && S.inst_n == 0 && !artmesh_visible()) return;
     ensure_targets(S.view.art_w, S.view.art_h);
     if (S.inst_n) {
         sg_update_image(S.bone_img, &(sg_image_data){.mip_levels[0] = {
@@ -2437,9 +2551,9 @@ void splat_render_offscreen(void) {
     }
     fs_resolve_params_t rp={0};
     if(live_sun) render_sun(&rp);
-    for (int k = 0; k < S.detail_n; k++) draw_splats(&S.details[k].target, &S.details[k], &S.view);
-    draw_splats(&S.samples, NULL, &S.view);
-    draw_splats(&S.native, NULL, &S.view);
+    for (int k = 0; k < S.detail_n; k++) draw_splats(&S.details[k].target, &S.details[k], &S.view,NULL);
+    draw_splats(&S.samples, NULL, &S.view,NULL);
+    draw_splats(&S.native, NULL, &S.view,NULL);
 
     const float flip = sg_query_features().origin_top_left ? 1.0f : 0.0f;
     memcpy(rp.pal, S.pal, sizeof(float) * 4 * (size_t)S.pal_n);
@@ -2483,7 +2597,8 @@ void splat_render_offscreen(void) {
             [VIEW_u_geometry] = S.native.normal_tex,
             [VIEW_u_surface] = S.native.surface_tex,
             [VIEW_u_lamps] = post_enabled ? S.lamp_tex : (sg_view){0},
-            [VIEW_u_shadow] = rp.shadowGrid.v[3] > 0 ? shadow_map.surface_tex : S.native.surface_tex,
+            [VIEW_u_shadow] = rp.shadowGrid.v[3] > 0 ? static_shadow.surface_tex : S.native.surface_tex,
+            [VIEW_u_dynamic_shadow] = rp.shadowGrid.v[3] > 0 ? dynamic_shadow.surface_tex : S.native.surface_tex,
             [VIEW_u_snow] = live_sun ? snow_texture : S.native.normal_tex,
             [VIEW_u_half] = post_enabled && post.bloom==0 ? S.native.color_tex : bloom_levels[0].texture,
             [VIEW_u_quarter] = post_enabled && post.bloom==0 ? S.native.color_tex : bloom_levels[1].texture,
@@ -2683,7 +2798,14 @@ Splat_Stats splat_stats(void) {
         for(int i=0;i<S.detail_n;i++) st.target_bytes+=(uint64_t)S.details[i].target.w*S.details[i].target.h*12;
         for(int i=0;i<2;i++) st.target_bytes+=(uint64_t)bloom_levels[i].width*bloom_levels[i].height*4;
     }
-    if(live_sun) st.target_bytes+=(uint64_t)shadow_map.w*shadow_map.h*6+(uint64_t)snow_width*snow_height;
+    if(live_sun) {
+        st.static_shadow_side=static_shadow.w;
+        st.dynamic_shadow_side=dynamic_shadow.w;
+        st.shadow_redraws=shadow_redraws;
+        st.shadow_dynamic_frames=shadow_dynamic_frames;
+        st.target_bytes+=((uint64_t)static_shadow.w*static_shadow.h+
+                          (uint64_t)dynamic_shadow.w*dynamic_shadow.h)*6+(uint64_t)snow_width*snow_height;
+    }
     st.translucent_drawn = S.layers[1].drawn;
     st.translucent_active = st.translucent_drawn > 0;
     for (int i=0;i<2;i++) {

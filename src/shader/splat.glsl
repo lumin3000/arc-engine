@@ -493,6 +493,19 @@ void main() {
 }
 @end
 
+@vs vs_clear_shadow
+void main() {
+    int i=gl_VertexIndex;
+    gl_Position=vec4((i&1)!=0 ? 1.0 : -1.0, (i&2)!=0 ? 1.0 : -1.0, 0, 1);
+}
+@end
+@fs fs_clear_shadow
+@include_block caster_value
+layout(location=0) out vec4 empty_caster;
+void main() { empty_caster=vec4(CASTER_NONE,0,0,1); }
+@end
+@program clear_shadow vs_clear_shadow fs_clear_shadow
+
 @fs fs_blit
 layout(binding=0) uniform texture2D blit_tex;
 layout(binding=0) uniform sampler blit_smp;
@@ -749,6 +762,7 @@ layout(binding=1) uniform fs_resolve_params {
     mat4 lightCamera;
     vec4 reconstruct; // world width per native pixel, camera eye distance, depth radius, live-sun flag
     vec4 shadowGrid;
+    vec4 shadowOffset; // static storage offset in UV after an integer-texel pan
     vec4 sunVector;
     vec4 skyTint;
     vec4 weather; // rain, cloud opacity, animation seconds, lamp height
@@ -780,6 +794,8 @@ layout(binding=7) uniform texture2D u_lamps;
 layout(binding=8) uniform texture2D u_surface;
 @image_sample_type u_shadow unfilterable_float
 layout(binding=9) uniform texture2D u_shadow;
+@image_sample_type u_dynamic_shadow unfilterable_float
+layout(binding=13) uniform texture2D u_dynamic_shadow;
 layout(binding=10) uniform texture2D u_snow;
 #endif
 #ifdef SOFT_LAYER
@@ -901,7 +917,8 @@ vec3 daylightColor(vec3 base,int ownPalette,ivec2 pixel,vec4 surface){
             float bias=.00018+(.045+.0006*reconstruct.z+1.4*slope*shadowGrid.w/shadowGrid.x)*shadowGrid.z;
             for(int j=0;j<4;j++){
                 vec2 d=vec2(float(j&1)-.5,float(j>>1)-.5)*shadowGrid.w;
-                float caster=textureLod(sampler2D(u_shadow,u_smp),uv+d,0.0).r;
+                float caster=min(textureLod(sampler2D(u_shadow,u_smp),fract(clamp(uv+d,vec2(.5*shadowGrid.w),vec2(1.0-.5*shadowGrid.w))+shadowOffset.xy),0.0).r,
+                                 textureLod(sampler2D(u_dynamic_shadow,u_smp),uv+d,0.0).r);
                 if(receiver>.5+.5*caster+bias) shadow-=.25;
             }
         }

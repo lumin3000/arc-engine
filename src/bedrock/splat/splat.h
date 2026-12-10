@@ -112,6 +112,8 @@ typedef struct Splat_Stats {
     uint64_t lod_splats[6];   // static splats held per level (all chunks)
     // GPU memory held: static buffers (every level), skinned model buffers, render targets with the bone texture
     uint64_t static_bytes, skin_bytes, target_bytes;
+    uint64_t shadow_redraws, shadow_dynamic_frames;
+    int static_shadow_side, dynamic_shadow_side;
     // blended instances last frame: drawn, sorted again (with their splats and the CPU time of
     // sorting and handing the rows over), and the bytes their sorted buffers hold
     int blended_drawn, blended_sorted;
@@ -173,6 +175,8 @@ typedef struct {
 } Splat_Post;
 void splat_configure_post(Splat_Post settings);
 bool splat_post_enabled(void);
+// A render-thread change to immutable caster geometry or its alpha mask.
+void splat_static_changed(void);
 void splat_enable_sun(const uint8_t ramp_indices[64][3]);
 void splat_snow_texture(const uint8_t *depth, int width, int height);
 // Water depth (G: 0 shore .. 255 deep) and shore/hull contact field (B: damp shore on land,

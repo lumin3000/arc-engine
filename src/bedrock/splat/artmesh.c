@@ -138,9 +138,9 @@ void artmesh_draw(const Splat_Mat4 *view, Splat_Vec4 cam, Splat_Vec4 dep, Splat_
         sg_draw(0, b->vertices, b->count);
     }
 }
-void artmesh_cast(const Splat_Mat4 *view, Splat_Vec4 cam, Splat_Vec4 dep, Splat_Vec4 zr) {
-    artsurface_cast(view,cam,dep,zr);
-    if (!visible_batches) return;
+void artmesh_cast(const Splat_Mat4 *view, Splat_Vec4 cam, Splat_Vec4 dep, Splat_Vec4 zr, bool dynamic, Splat_Vec4 bounds) {
+    artsurface_cast(view,cam,dep,zr,dynamic,bounds);
+    if (!dynamic || !visible_batches) return;
     const vs_artmesh_params_t p = {.view = *view, .cam = cam, .dep = dep, .zr = zr};
     sg_apply_pipeline(cast_pipeline);
     sg_apply_uniforms(UB_vs_artmesh_params, &SG_RANGE(p));

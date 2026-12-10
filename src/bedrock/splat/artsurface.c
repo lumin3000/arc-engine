@@ -12,7 +12,7 @@ struct ArtSurface {
     int count;
     float center[3], half[3];
     Splat_Vec4 pose;
-    bool shown;
+    bool shown, posed;
     struct ArtSurface *next, *previous;
 };
 static ArtSurface *surfaces;
@@ -94,15 +94,21 @@ ArtSurface *artsurface_create(const ArtSurfaceVertex *v, int n) {
     s->next=surfaces;
     if(surfaces) surfaces->previous=s;
     surfaces=s;
+    splat_static_changed();
     return s;
 }
 void artsurface_pose(ArtSurface *s, float x, float z, float heading, bool shown) {
     if(!s) return;
+    if (!s->posed) {
+        s->posed = true;
+        splat_static_changed();
+    }
     s->pose=(Splat_Vec4){{x,z,cosf(heading),sinf(heading)}};
     s->shown=shown;
 }
 void artsurface_destroy(ArtSurface *s) {
     if(!s) return;
+    if (!s->posed) splat_static_changed();
     if(s->previous) s->previous->next=s->next; else surfaces=s->next;
     if(s->next) s->next->previous=s->previous;
     sg_destroy_buffer(s->geometry);
@@ -126,7 +132,7 @@ static bool in_view(const ArtSurface *s, const Splat_Mat4 *v, Splat_Vec4 cam, fl
     }
     return true;
 }
-static void draw(const Splat_Mat4 *v, Splat_Vec4 cam, Splat_Vec4 dep, Splat_Vec4 zr, const fs_artsurface_params_t *colors) {
+static void draw(const Splat_Mat4 *v, Splat_Vec4 cam, Splat_Vec4 dep, Splat_Vec4 zr, const fs_artsurface_params_t *colors, bool dynamic, Splat_Vec4 bounds) {
     if(!surfaces) return;
     vs_artsurface_params_t params={.view=*v,.cam=cam,.dep=dep,.zr=zr};
     sg_apply_pipeline(colors ? pipeline : cast_pipeline);
@@ -134,7 +140,7 @@ static void draw(const Splat_Mat4 *v, Splat_Vec4 cam, Splat_Vec4 dep, Splat_Vec4
     sg_apply_uniforms(UB_vs_artsurface_params,&SG_RANGE(params));
     if(colors) sg_apply_uniforms(UB_fs_artsurface_params,&(sg_range){colors,sizeof *colors});
     for(ArtSurface *s=surfaces;s;s=s->next) {
-        if(!s->shown || !in_view(s,v,cam,dep.v[2])) continue;
+        if ((!colors && s->posed != dynamic) || !s->shown || !in_view(s,v,bounds,dep.v[2])) continue;
         if(memcmp(&params.model_pose,&s->pose,sizeof s->pose)){
             params.model_pose=s->pose;
             sg_apply_uniforms(UB_vs_artsurface_params,&SG_RANGE(params));
@@ -145,8 +151,8 @@ static void draw(const Splat_Mat4 *v, Splat_Vec4 cam, Splat_Vec4 dep, Splat_Vec4
 }
 void artsurface_draw(const Splat_Mat4 *v, Splat_Vec4 cam, Splat_Vec4 dep, Splat_Vec4 zr, Splat_Vec4 tint) {
     const fs_artsurface_params_t colors={.surface_backdrop=tint};
-    draw(v,cam,dep,zr,&colors);
+    draw(v,cam,dep,zr,&colors,false,cam);
 }
-void artsurface_cast(const Splat_Mat4 *v, Splat_Vec4 cam, Splat_Vec4 dep, Splat_Vec4 zr) {
-    draw(v,cam,dep,zr,NULL);
+void artsurface_cast(const Splat_Mat4 *v, Splat_Vec4 cam, Splat_Vec4 dep, Splat_Vec4 zr, bool dynamic, Splat_Vec4 bounds) {
+    draw(v,cam,dep,zr,NULL,dynamic,bounds);
 }
