@@ -14,7 +14,7 @@ struct Artmesh_Batch {
 static Artmesh_Batch *batches;
 static int visible_batches;
 static sg_shader shader;
-static sg_pipeline pipeline;
+static sg_pipeline pipeline, cast_pipeline;
 static sg_image albedo;
 static sg_view albedo_view;
 static sg_sampler albedo_sampler;
@@ -35,7 +35,7 @@ static void fail(const char *reason) {
 static void make_pipeline(void) {
     if (!albedo.id) { const uint8_t white[4]={255,255,255,255}; artmesh_albedo(white,1,1); }
     shader = sg_make_shader(splat_post_enabled() ? artmesh_post_shader_desc(engine_shader_backend()) : artmesh_shader_desc(engine_shader_backend()));
-    pipeline = sg_make_pipeline(&(sg_pipeline_desc){
+    sg_pipeline_desc desc = {
         .shader = shader,
         .layout = {
             .buffers = {{.stride = sizeof(Artmesh_Vertex)},
@@ -53,8 +53,16 @@ static void make_pipeline(void) {
         .depth = {.pixel_format = SG_PIXELFORMAT_DEPTH, .compare = SG_COMPAREFUNC_LESS_EQUAL, .write_enabled = true},
         .color_count = splat_post_enabled() ? 4 : 2, .colors = {{.pixel_format = SG_PIXELFORMAT_RGBA8},{.pixel_format = SG_PIXELFORMAT_RGBA8},{.pixel_format=SG_PIXELFORMAT_RGBA8},{.pixel_format=SG_PIXELFORMAT_RGBA16F}},
         .sample_count = 1, .label = "artmesh-pipeline",
-    });
+    };
+    pipeline = sg_make_pipeline(&desc);
     if (sg_query_pipeline_state(pipeline) != SG_RESOURCESTATE_VALID) fail("pipeline creation failed");
+    if (!splat_post_enabled()) return;
+    desc.shader = sg_make_shader(artmesh_cast_shader_desc(engine_shader_backend()));
+    desc.color_count = 1;
+    desc.colors[0].pixel_format = SG_PIXELFORMAT_R16F;
+    desc.label = "artmesh-cast-pipeline";
+    cast_pipeline = sg_make_pipeline(&desc);
+    if (sg_query_pipeline_state(cast_pipeline) != SG_RESOURCESTATE_VALID) fail("cast pipeline creation failed");
 }
 Artmesh_Batch *artmesh_create(const Artmesh_Vertex *vertices, int count) {
     if (!vertices || count <= 0 || count % 3) fail("expected a triangle list");
@@ -108,7 +116,14 @@ void artmesh_destroy(Artmesh_Batch *b) {
     if (b->instances.id) sg_destroy_buffer(b->instances);
     visible_batches -= b->count > 0;
     free(b);
-    if (!batches) { sg_destroy_pipeline(pipeline); sg_destroy_shader(shader); }
+    if (!batches) {
+        sg_destroy_pipeline(pipeline); sg_destroy_shader(shader);
+        if (cast_pipeline.id) {
+            sg_destroy_shader(sg_query_pipeline_desc(cast_pipeline).shader);
+            sg_destroy_pipeline(cast_pipeline);
+            cast_pipeline = (sg_pipeline){0};
+        }
+    }
 }
 bool artmesh_visible(void) { return visible_batches > 0 || artsurface_visible(); }
 void artmesh_draw(const Splat_Mat4 *view, Splat_Vec4 cam, Splat_Vec4 dep, Splat_Vec4 zr, Splat_Vec4 tint) {
@@ -120,6 +135,18 @@ void artmesh_draw(const Splat_Mat4 *view, Splat_Vec4 cam, Splat_Vec4 dep, Splat_
     for (Artmesh_Batch *b = batches; b; b = b->next) {
         if (!b->count) continue;
         sg_apply_bindings(&(sg_bindings){.vertex_buffers = {b->geometry, b->instances}, .views[VIEW_mesh_albedo]=albedo_view, .samplers[SMP_mesh_sampler]=albedo_sampler});
+        sg_draw(0, b->vertices, b->count);
+    }
+}
+void artmesh_cast(const Splat_Mat4 *view, Splat_Vec4 cam, Splat_Vec4 dep, Splat_Vec4 zr) {
+    artsurface_cast(view,cam,dep,zr);
+    if (!visible_batches) return;
+    const vs_artmesh_params_t p = {.view = *view, .cam = cam, .dep = dep, .zr = zr};
+    sg_apply_pipeline(cast_pipeline);
+    sg_apply_uniforms(UB_vs_artmesh_params, &SG_RANGE(p));
+    for (Artmesh_Batch *b = batches; b; b = b->next) {
+        if (!b->count) continue;
+        sg_apply_bindings(&(sg_bindings){.vertex_buffers = {b->geometry, b->instances}});
         sg_draw(0, b->vertices, b->count);
     }
 }

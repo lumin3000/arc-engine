@@ -353,6 +353,9 @@ in float v_dn;
 #ifdef ART_POST
 flat in vec4 v_receiver;
 #endif
+#ifdef CASTER
+layout(location=0) out vec4 frag_caster;
+#else
 layout(location=0) out vec4 frag_color;
 #ifdef SOFT_LAYER
 #ifdef ART_POST
@@ -363,6 +366,7 @@ layout(location=1) out vec4 frag_depth;
 #ifdef ART_POST
 layout(location=2) out vec4 frag_geometry;
 layout(location=3) out vec4 frag_surface;
+#endif
 #endif
 #endif
 
@@ -402,6 +406,9 @@ void main() {
         if (a < 0.5) discard;
         a = 1.0;
     }
+#ifdef CASTER
+    frag_caster = caster_value(v_dn, v_receiver.w);
+#else
 #ifdef SOFT_LAYER
     frag_color = vec4(min(v_col.rgb, vec3(1.0)) * a, a);
 #ifdef ART_POST
@@ -417,10 +424,25 @@ void main() {
     // .b is the share of the pixel that splats with an own palette drew and .g / .b their palette
     frag_depth = vec4(v_dn, (mode.y*8.0+(mode.y>0.0 ? 3.0*v_lit : 0.0))/255.0, mode.y > 0.0 ? 1.0 : 0.0, solid ? a : 0.0);
 #endif
+#endif
+}
+@end
+// The sun's shadow map keeps one value a texel: the light-space depth of a surface that
+// casts, in the encoding of the lighting surface, or CASTER_NONE where nothing casts.
+@block caster_value
+#define CASTER_NONE 1.0e4
+vec4 caster_value(float depth, float material) {
+    return vec4(material > .5 ? 2.0 * depth - 1.0 : CASTER_NONE, 0, 0, 1);
 }
 @end
 @fs fs_splat
 
+@include_block body_splat
+@end
+@fs fs_splat_cast
+#define ART_POST 1
+#define CASTER 1
+@include_block caster_value
 @include_block body_splat
 @end
 @fs fs_splat_post
@@ -454,6 +476,8 @@ void main() {
 @program splat_post vs_splat_post fs_splat_post
 @program splat_skin vs_splat_skin fs_splat
 @program splat_skin_post vs_splat_skin_post fs_splat_post
+@program splat_cast vs_splat_post fs_splat_cast
+@program splat_skin_cast vs_splat_skin_post fs_splat_cast
 
 @vs vs_quad
 layout(binding=0) uniform vs_quad_params {
@@ -877,8 +901,8 @@ vec3 daylightColor(vec3 base,int ownPalette,ivec2 pixel,vec4 surface){
             float bias=.00018+(.045+.0006*reconstruct.z+1.4*slope*shadowGrid.w/shadowGrid.x)*shadowGrid.z;
             for(int j=0;j<4;j++){
                 vec2 d=vec2(float(j&1)-.5,float(j>>1)-.5)*shadowGrid.w;
-                vec4 sampleData=textureLod(sampler2D(u_shadow,u_smp),uv+d,0.0);
-                if(sampleData.w>.5 && receiver>.5+.5*sampleData.z+bias) shadow-=.25;
+                float caster=textureLod(sampler2D(u_shadow,u_smp),uv+d,0.0).r;
+                if(receiver>.5+.5*caster+bias) shadow-=.25;
             }
         }
     }
@@ -1382,9 +1406,13 @@ in vec3 mesh_uv;
 flat in vec4 value_tint;
 in vec3 facet_position;
 flat in float facet_lit;
+in float mesh_depth;
+#ifdef CASTER
+layout(location=0) out vec4 frag_caster;
+void main() { frag_caster = caster_value(mesh_depth, mesh_material); }
+#else
 layout(binding=0) uniform texture2D mesh_albedo;
 layout(binding=0) uniform sampler mesh_sampler;
-in float mesh_depth;
 layout(location=0) out vec4 frag_color;
 layout(location=1) out vec4 frag_depth;
 #ifdef ART_POST
@@ -1429,9 +1457,16 @@ void main() {
 #endif
     frag_depth = vec4(mesh_depth,0,0,1);
 }
+#endif
 @end
 @fs fs_artmesh
 
+@include_block body_artmesh
+@end
+@fs fs_artmesh_cast
+#define ART_POST 1
+#define CASTER 1
+@include_block caster_value
 @include_block body_artmesh
 @end
 @fs fs_artmesh_post
@@ -1442,6 +1477,7 @@ void main() {
 @end
 @program artmesh vs_artmesh fs_artmesh
 @program artmesh_post vs_artmesh_post fs_artmesh_post
+@program artmesh_cast vs_artmesh_post fs_artmesh_cast
 
 @block vertex_artsurface
 #ifdef ART_POST
@@ -1494,7 +1530,6 @@ flat in float surface_material;
 #endif
 layout(binding=0) uniform texture2D surface_atlas;
 layout(binding=0) uniform sampler surface_sampler;
-layout(binding=1) uniform fs_artsurface_params { vec4 surface_backdrop; };
 in vec3 world;
 in vec3 c0;
 in vec3 c1;
@@ -1502,6 +1537,20 @@ in vec3 c2;
 in vec3 c3;
 in vec3 info;
 in float surface_depth;
+#ifdef CASTER
+layout(location=0) out vec4 frag_caster;
+void main() {
+    // A cutout face casts the shape of its ink.
+    if(int(info.x+0.5)==14){
+        vec2 tile_uv=c0.rg*(151.0/160.0)+4.5/160.0;
+        float tile=floor(c0.b*255.0+.5);
+        vec2 uv=(vec2(mod(tile,8.0),floor(tile/8.0))+tile_uv)/8.0;
+        if(textureGrad(sampler2D(surface_atlas,surface_sampler),uv,dFdx(tile_uv)/8.0,dFdy(tile_uv)/8.0).a<.45) discard;
+    }
+    frag_caster = caster_value(surface_depth, surface_material);
+}
+#else
+layout(binding=1) uniform fs_artsurface_params { vec4 surface_backdrop; };
 layout(location=0) out vec4 frag_color;
 layout(location=1) out vec4 frag_depth;
 #ifdef ART_POST
@@ -1607,9 +1656,16 @@ void main() {
     frag_color=vec4(mix(col,surface_backdrop.rgb,surface_backdrop.a),1);
     frag_depth=vec4(surface_depth,0,0,1);
 }
+#endif
 @end
 @fs fs_artsurface
 
+@include_block body_artsurface
+@end
+@fs fs_artsurface_cast
+#define ART_POST 1
+#define CASTER 1
+@include_block caster_value
 @include_block body_artsurface
 @end
 @fs fs_artsurface_post
@@ -1620,6 +1676,7 @@ void main() {
 @end
 @program artsurface vs_artsurface fs_artsurface
 @program artsurface_post vs_artsurface_post fs_artsurface_post
+@program artsurface_cast vs_artsurface_post fs_artsurface_cast
 
 @fs fs_bloom
 layout(binding=1) uniform fs_bloom_params {

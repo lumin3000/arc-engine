@@ -22,3 +22,5 @@ void artmesh_destroy(Artmesh_Batch *batch);
 bool artmesh_visible(void);
 void artmesh_draw(const Splat_Mat4 *view, Splat_Vec4 cam, Splat_Vec4 dep,
                   Splat_Vec4 zr, Splat_Vec4 tint);
+// The same geometry into a shadow map: caster depth only.
+void artmesh_cast(const Splat_Mat4 *view, Splat_Vec4 cam, Splat_Vec4 dep, Splat_Vec4 zr);

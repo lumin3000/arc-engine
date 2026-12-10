@@ -17,7 +17,7 @@ struct ArtSurface {
 };
 static ArtSurface *surfaces;
 static size_t bytes;
-static sg_pipeline pipeline;
+static sg_pipeline pipeline, cast_pipeline;
 static sg_shader shader;
 static void check(bool ok, const char *operation) {
     if(!ok) { LOG_ERROR("[artsurface] %s failed\n",operation); exit(1); }
@@ -52,7 +52,7 @@ void artsurface_atlas(const uint8_t *rgba, int size) {
 static void setup(void) {
     if (!atlas.id) { const uint8_t white[]={255,255,255,255}; artsurface_atlas(white,1); }
     shader=sg_make_shader(splat_post_enabled() ? artsurface_post_shader_desc(engine_shader_backend()) : artsurface_shader_desc(engine_shader_backend()));
-    pipeline=sg_make_pipeline(&(sg_pipeline_desc){
+    sg_pipeline_desc desc={
         .shader=shader,
         .layout={.buffers={{.stride=sizeof(ArtSurfaceVertex)}},.attrs={
             [ATTR_artsurface_position]={.format=SG_VERTEXFORMAT_FLOAT3},
@@ -63,8 +63,16 @@ static void setup(void) {
             [ATTR_artsurface_material]={.format=SG_VERTEXFORMAT_UBYTE4N}}},
         .depth={.pixel_format=SG_PIXELFORMAT_DEPTH,.compare=SG_COMPAREFUNC_LESS_EQUAL,.write_enabled=true},
         .color_count = splat_post_enabled() ? 4 : 2,.colors={{.pixel_format=SG_PIXELFORMAT_RGBA8},{.pixel_format=SG_PIXELFORMAT_RGBA8},{.pixel_format=SG_PIXELFORMAT_RGBA8},{.pixel_format=SG_PIXELFORMAT_RGBA16F}},
-        .sample_count=1,.label="artsurface-pipeline"});
+        .sample_count=1,.label="artsurface-pipeline"};
+    pipeline=sg_make_pipeline(&desc);
     check(sg_query_pipeline_state(pipeline)==SG_RESOURCESTATE_VALID,"pipeline creation");
+    if(!splat_post_enabled()) return;
+    desc.shader=sg_make_shader(artsurface_cast_shader_desc(engine_shader_backend()));
+    desc.color_count=1;
+    desc.colors[0].pixel_format=SG_PIXELFORMAT_R16F;
+    desc.label="artsurface-cast-pipeline";
+    cast_pipeline=sg_make_pipeline(&desc);
+    check(sg_query_pipeline_state(cast_pipeline)==SG_RESOURCESTATE_VALID,"cast pipeline creation");
 }
 ArtSurface *artsurface_create(const ArtSurfaceVertex *v, int n) {
     if(!n) return NULL;
@@ -118,14 +126,13 @@ static bool in_view(const ArtSurface *s, const Splat_Mat4 *v, Splat_Vec4 cam, fl
     }
     return true;
 }
-void artsurface_draw(const Splat_Mat4 *v, Splat_Vec4 cam, Splat_Vec4 dep, Splat_Vec4 zr, Splat_Vec4 tint) {
+static void draw(const Splat_Mat4 *v, Splat_Vec4 cam, Splat_Vec4 dep, Splat_Vec4 zr, const fs_artsurface_params_t *colors) {
     if(!surfaces) return;
     vs_artsurface_params_t params={.view=*v,.cam=cam,.dep=dep,.zr=zr};
-    const fs_artsurface_params_t colors={.surface_backdrop=tint};
-    sg_apply_pipeline(pipeline);
+    sg_apply_pipeline(colors ? pipeline : cast_pipeline);
     params.model_pose.v[2]=1;
     sg_apply_uniforms(UB_vs_artsurface_params,&SG_RANGE(params));
-    sg_apply_uniforms(UB_fs_artsurface_params,&SG_RANGE(colors));
+    if(colors) sg_apply_uniforms(UB_fs_artsurface_params,&(sg_range){colors,sizeof *colors});
     for(ArtSurface *s=surfaces;s;s=s->next) {
         if(!s->shown || !in_view(s,v,cam,dep.v[2])) continue;
         if(memcmp(&params.model_pose,&s->pose,sizeof s->pose)){
@@ -135,4 +142,11 @@ void artsurface_draw(const Splat_Mat4 *v, Splat_Vec4 cam, Splat_Vec4 dep, Splat_
         sg_apply_bindings(&(sg_bindings){.vertex_buffers={s->geometry}, .views[VIEW_surface_atlas]=atlas_view, .samplers[SMP_surface_sampler]=atlas_sampler});
         sg_draw(0,s->count,1);
     }
+}
+void artsurface_draw(const Splat_Mat4 *v, Splat_Vec4 cam, Splat_Vec4 dep, Splat_Vec4 zr, Splat_Vec4 tint) {
+    const fs_artsurface_params_t colors={.surface_backdrop=tint};
+    draw(v,cam,dep,zr,&colors);
+}
+void artsurface_cast(const Splat_Mat4 *v, Splat_Vec4 cam, Splat_Vec4 dep, Splat_Vec4 zr) {
+    draw(v,cam,dep,zr,NULL);
 }

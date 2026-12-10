@@ -689,7 +689,11 @@ Splat_View splat_view_oblique(float k, const float target[3], float art_world, i
 
 static bool post_enabled, live_sun;
 static Splat_Vec4 material_ramps[64];
+// The sun's shadow map uses only the lighting-surface slot (one R16F caster depth) and the
+// hardware depth of a target.
 static Splat_Target shadow_map;
+static sg_pipeline cast_pip, skin_cast_pip;
+#define CASTER_NONE 1.0e4f  // as in splat.glsl
 static sg_image snow_image;
 static sg_view snow_texture;
 static int snow_width,snow_height;
@@ -782,6 +786,23 @@ static sg_image make_target_image(int w, int h, const char *label) {
         .sample_count = 1,
         .label = label,
     });
+}
+
+static void caster_destroy(Splat_Target *t) {
+    if (t->w == 0) return;
+    sg_destroy_view(t->surface_att); sg_destroy_view(t->surface_tex); sg_destroy_image(t->surface);
+    sg_destroy_view(t->zbuf_att); sg_destroy_image(t->zbuf);
+    memset(t, 0, sizeof(*t));
+}
+static void caster_make(Splat_Target *t, int side) {
+    t->w = t->h = side;
+    t->surface = sg_make_image(&(sg_image_desc){.usage.color_attachment=true,.width=side,.height=side,
+        .pixel_format=SG_PIXELFORMAT_R16F,.sample_count=1,.label="sun-shadow"});
+    t->surface_att = sg_make_view(&(sg_view_desc){.color_attachment.image=t->surface});
+    t->surface_tex = sg_make_view(&(sg_view_desc){.texture.image=t->surface});
+    t->zbuf = sg_make_image(&(sg_image_desc){.usage.depth_stencil_attachment=true,.width=side,.height=side,
+        .pixel_format=SG_PIXELFORMAT_DEPTH,.sample_count=1,.label="sun-shadow"});
+    t->zbuf_att = sg_make_view(&(sg_view_desc){.depth_stencil_attachment.image=t->zbuf});
 }
 
 static void target_make(Splat_Target *t, int w, int h, const char *label) {
@@ -1101,7 +1122,7 @@ void splat_init(void) {
     S.splat_pip=sg_make_pipeline(&splat_desc);
     S.layer_desc = splat_desc;
     S.skin_shd = sg_make_shader(post_enabled ? splat_skin_post_shader_desc(engine_shader_backend()) : splat_skin_shader_desc(engine_shader_backend()));
-    S.skin_pip = sg_make_pipeline(&(sg_pipeline_desc){
+    sg_pipeline_desc skin_desc = {
         .shader = S.skin_shd,
         .layout = {
             .buffers[0] = {.stride = SPLAT_FLOATS * 4, .step_func = SG_VERTEXSTEP_PER_INSTANCE},
@@ -1123,7 +1144,24 @@ void splat_init(void) {
         },
         .sample_count = 1,
         .label = "splat-skin-pipeline",
-    });
+    };
+    S.skin_pip = sg_make_pipeline(&skin_desc);
+    if (post_enabled) {
+        sg_pipeline_desc cast = splat_desc;
+        cast.shader = sg_make_shader(splat_cast_shader_desc(engine_shader_backend()));
+        cast.color_count = 1;
+        memset(cast.colors, 0, sizeof cast.colors);
+        cast.colors[0].pixel_format = SG_PIXELFORMAT_R16F;
+        cast.label = "splat-cast-pipeline";
+        cast_pip = sg_make_pipeline(&cast);
+        sg_pipeline_desc skin_cast = skin_desc;
+        skin_cast.shader = sg_make_shader(splat_skin_cast_shader_desc(engine_shader_backend()));
+        skin_cast.color_count = 1;
+        memset(skin_cast.colors, 0, sizeof skin_cast.colors);
+        skin_cast.colors[0].pixel_format = SG_PIXELFORMAT_R16F;
+        skin_cast.label = "splat-skin-cast-pipeline";
+        skin_cast_pip = sg_make_pipeline(&skin_cast);
+    }
     if(live_sun){
         const uint8_t bare=0;
         splat_snow_texture(&bare,1,1);
@@ -2187,7 +2225,15 @@ static void draw_splats(const Splat_Target *t, const Splat_Detail *detail, const
         bg = backdrop.v;
         fp.tint = backdrop;
     }
-    sg_begin_pass(&(sg_pass){
+    if (casting) sg_begin_pass(&(sg_pass){
+        .action = {
+            .colors[0] = {.load_action = SG_LOADACTION_CLEAR, .clear_value = {CASTER_NONE, 0, 0, 0}},
+            .depth = {.load_action = SG_LOADACTION_CLEAR, .clear_value = 1.0f, .store_action = SG_STOREACTION_DONTCARE},
+        },
+        .attachments = {.colors = {t->surface_att}, .depth_stencil = t->zbuf_att},
+        .label = "sun-shadow-pass",
+    });
+    else sg_begin_pass(&(sg_pass){
         .action = {
             .colors[0] = {.load_action = SG_LOADACTION_CLEAR, .clear_value = {bg[0], bg[1], bg[2], 0.0f}},
             .colors[1] = {.load_action = SG_LOADACTION_CLEAR, .clear_value = {1.0f, 0.0f, 0.0f, 0.0f}},
@@ -2200,11 +2246,12 @@ static void draw_splats(const Splat_Target *t, const Splat_Detail *detail, const
         .attachments = {.colors = {t->color_att, t->depth_att, t->normal_att,t->surface_att}, .depth_stencil = t->zbuf_att},
         .label = "splat-pass",
     });
-    artmesh_draw(&p.view, p.cam, p.dep, p.zr, backdrop);
+    if (casting) artmesh_cast(&p.view, p.cam, p.dep, p.zr);
+    else artmesh_draw(&p.view, p.cam, p.dep, p.zr, backdrop);
     if (effect_draw && !casting) effect_draw(v,p.cam,p.dep,p.zr);
     if (S.count) {
         fp.mode = (Splat_Vec4){{v->static_cut ? 1.0f : 0.0f, 0, v->soft, 0}};
-        sg_apply_pipeline(S.splat_pip);
+        sg_apply_pipeline(casting ? cast_pip : S.splat_pip);
         sg_apply_uniforms(UB_vs_splat_params, &SG_RANGE(p));
         sg_apply_uniforms(UB_fs_splat_params, &SG_RANGE(fp));
         if (!S.chunks && !S.world) {
@@ -2253,7 +2300,7 @@ static void draw_splats(const Splat_Target *t, const Splat_Detail *detail, const
     }
     if (S.inst_n) {
         fp.mode = (Splat_Vec4){{1, 0, v->soft, 0}};
-        sg_apply_pipeline(S.skin_pip);
+        sg_apply_pipeline(casting ? skin_cast_pip : S.skin_pip);
         int sk = 0;
         uint64_t sks = 0;
         for (int i = 0; i < S.inst_n; i++) {
@@ -2347,7 +2394,7 @@ static void render_sun(fs_resolve_params_t *p){
     memcpy(p->camera.v,eye->view,sizeof p->camera.v);
     p->reconstruct=(Splat_Vec4){{2*eye->ortho_half_h/eye->art_h,eye->eye_dist,eye->radius,1}};
     if (eye->disable_sun_shadows) {
-        target_destroy(&shadow_map);
+        caster_destroy(&shadow_map);
     } else if (p->sunVector.v[3] > .01f) {
         const float pitch=asinf(y/len), yaw=atan2f(x,z);
         const float *v=eye->view;
@@ -2357,7 +2404,7 @@ static void render_sun(fs_resolve_params_t *p){
         const float half=fmaxf(16,eye->ortho_half_h*sqrtf(1+powf((float)eye->art_w/eye->art_h,2))+10);
         Splat_View light=splat_view_ortho(yaw,pitch,center,2*half/side,side,side,S.scene_radius,0);
         light.static_cut=true;
-        if(!shadow_map.w) target_make(&shadow_map,side,side,"sun-shadow");
+        if(!shadow_map.w) caster_make(&shadow_map,side);
         draw_splats(&shadow_map,NULL,&light);
         memcpy(p->lightCamera.v,light.view,sizeof p->lightCamera.v);
         p->shadowGrid=(Splat_Vec4){{.5f/half,light.eye_dist-light.radius,.5f/light.radius,1.f/side}};
@@ -2636,7 +2683,7 @@ Splat_Stats splat_stats(void) {
         for(int i=0;i<S.detail_n;i++) st.target_bytes+=(uint64_t)S.details[i].target.w*S.details[i].target.h*12;
         for(int i=0;i<2;i++) st.target_bytes+=(uint64_t)bloom_levels[i].width*bloom_levels[i].height*4;
     }
-    if(live_sun) st.target_bytes+=(uint64_t)shadow_map.w*shadow_map.h*24+(uint64_t)snow_width*snow_height;
+    if(live_sun) st.target_bytes+=(uint64_t)shadow_map.w*shadow_map.h*6+(uint64_t)snow_width*snow_height;
     st.translucent_drawn = S.layers[1].drawn;
     st.translucent_active = st.translucent_drawn > 0;
     for (int i=0;i<2;i++) {

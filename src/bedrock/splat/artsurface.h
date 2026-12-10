@@ -15,3 +15,5 @@ void artsurface_destroy(ArtSurface *surface);
 bool artsurface_visible(void);
 size_t artsurface_bytes(void);
 void artsurface_draw(const Splat_Mat4 *view, Splat_Vec4 cam, Splat_Vec4 dep, Splat_Vec4 zr, Splat_Vec4 tint);
+// The same geometry into a shadow map: caster depth only.
+void artsurface_cast(const Splat_Mat4 *view, Splat_Vec4 cam, Splat_Vec4 dep, Splat_Vec4 zr);
