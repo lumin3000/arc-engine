@@ -1510,6 +1510,10 @@ void main() {
     vec3 placed=vec3(p.x,position.y,p.y);
 #ifdef ART_POST
     surface_view_position=mat3(view)*placed;
+    if(info.x==15.0){
+        vec3 n=(dark.rgb*255.0-128.0)/127.0;
+        c0=mat3(view)*vec3(n.x*model_pose.z-n.z*model_pose.w,n.y,n.x*model_pose.w+n.z*model_pose.z);
+    }
     surface_material=info.x<.5 ? NATURAL_GROUND : info.x<1.5 ? WATER_SURFACE : material.a>.99 ? 127.0 : (material.a*255.0>=3.0 ? round(material.a*255.0)-1.0 : 1.0);
 #endif
     project_surface(placed,surface_depth);
@@ -1578,6 +1582,10 @@ float mark_cover(float coord, float span, float period, float width) {
 void main() {
 #ifdef ART_POST
     frag_geometry=pack_surface(surface_view_position,surface_depth);
+    if(info.x==15.0){
+        vec3 n=c0*inversesqrt(max(dot(c0,c0),1e-8));
+        frag_geometry.xy=(n.z<0.0?-n.xy:n.xy)*.5+.5;
+    }
     frag_surface=vec4(frag_geometry.rg*2.0-1.0,2.0*surface_depth-1.0,surface_material);
 #endif
     vec2 p=world.xz;
@@ -1624,7 +1632,7 @@ void main() {
         if(kind==8 && seam(side,side_span,.25,.015)) col*=.82;
         // 9 square lattice, 10 close upright bars, 11 level slats, 12 diamond lattice, 13 herringbone
         // weave: the marks take the dark tone, the face keeps the base tone
-        if(kind>=9){
+        if(kind>=9 && kind<=13){
             float up=world.y, up_span=fwidth(up);
             float cover;
             if(kind==9) cover=max(mark_cover(side,side_span,.2,.03),mark_cover(up,up_span,.2,.03));

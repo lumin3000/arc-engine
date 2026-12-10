@@ -2,6 +2,8 @@
 #pragma once
 #include <stddef.h>
 #include "splat.h"
+// Plain painted triangles with an authored model-space normal in dark.rgb (128 + 127*n).
+#define ARTSURFACE_SMOOTH 15
 typedef struct {
     float position[3];
     uint8_t tones[4][4]; // dark, base, light, accent (RGBA)
