@@ -40,10 +40,11 @@
 # matching objects depend on it.
 #
 # What a selection controls today. The kernel still calls into the host side of
-# gfx, sprite2d, text, imgui, input and audio by name, so their host sources
+# gfx, text, imgui, input and audio by name, so their host sources
 # (ARC_HOST_LINKED below) are compiled for every consumer. For those modules the
 # selection decides the script bindings, the scripts and the defines. For the
-# other modules (splat, anim, noise, headless) it decides every file. A module
+# other modules (sprite2d, splat, anim, noise, headless) it decides every file;
+# without sprite2d the renderer links an empty sprite batch. A module
 # leaves ARC_HOST_LINKED when the kernel stops naming it.
 
 ifndef ENGINE_DIR
@@ -57,7 +58,7 @@ ARC_SRC := $(ENGINE_DIR)/src
 ARC_EXT := $(ENGINE_DIR)/external
 
 ARC_ALL_MODULES := core gfx sprite2d text imgui input audio splat anim noise colony headless
-ARC_HOST_LINKED := gfx sprite2d text imgui input audio
+ARC_HOST_LINKED := gfx text imgui input audio
 
 # --- dependencies -----------------------------------------------------------
 ARC_DEPS_core     :=
@@ -84,7 +85,6 @@ ARC_HOST_core := \
     $(ARC_SRC)/bedrock/utils/utils.c \
     $(ARC_SRC)/bedrock/utils/shape.c \
     $(ARC_SRC)/bedrock/utils/dynstruct.c \
-    $(ARC_SRC)/bedrock/bridge/command_buffer.c \
     $(ARC_SRC)/types.c
 ARC_HOST_gfx := \
     $(ARC_SRC)/bedrock/gfx/graphics.c \
@@ -95,9 +95,14 @@ ARC_HOST_gfx := \
     $(ARC_SRC)/bedrock/gfx/camera.c \
     $(ARC_SRC)/bedrock/gfx/render_diagnostics.c
 ARC_HOST_sprite2d := \
-    $(ARC_SRC)/bedrock/gfx/draw.c
-ARC_HOST_text := \
+    $(ARC_SRC)/bedrock/gfx/sprite_batch.c \
+    $(ARC_SRC)/bedrock/gfx/draw.c \
     $(ARC_SRC)/bedrock/gfx/text.c \
+    $(ARC_SRC)/bedrock/bridge/command_buffer.c
+# Compiled in place of the sprite batch when sprite2d is not selected.
+ARC_HOST_no_sprite2d := \
+    $(ARC_SRC)/bedrock/gfx/sprite_batch_none.c
+ARC_HOST_text := \
     $(ARC_SRC)/bedrock/gfx/font_manager.c \
     $(ARC_SRC)/bedrock/gfx/sdf_text_pipeline.c
 ARC_HOST_imgui :=
@@ -216,6 +221,7 @@ ARC_MODULES_RESOLVED := $(filter $(ARC_MODULES),$(ARC_ALL_MODULES))
 ARC_HOST_MODULES     := $(filter $(ARC_MODULES) $(ARC_HOST_LINKED),$(ARC_ALL_MODULES))
 
 ARC_ENGINE_SOURCES     := $(foreach m,$(ARC_HOST_MODULES),$(ARC_HOST_$(m))) \
+                          $(if $(filter sprite2d,$(ARC_HOST_MODULES)),,$(ARC_HOST_no_sprite2d)) \
                           $(foreach m,$(ARC_MODULES_RESOLVED),$(ARC_BIND_$(m)))
 ARC_ENGINE_CXX_SOURCES := $(foreach m,$(ARC_HOST_MODULES),$(ARC_CXX_$(m)))
 ARC_ENGINE_OZZ_SOURCES := $(foreach m,$(ARC_MODULES_RESOLVED),$(ARC_OZZ_$(m)))
@@ -227,7 +233,7 @@ ARC_ENGINE_DEFINES     := $(foreach m,$(ARC_MODULES_RESOLVED),-DARC_MODULE_$(ARC
 # --- shader rules (only with ARC_SHADER_STAGE) ------------------------------
 ARC_SHADER_USERS_generated := bedrock/gfx/render bedrock/gfx/graphics bedrock/gfx/pipeline_cache \
                               $(if $(filter gfx,$(ARC_MODULES_RESOLVED)),bindings/unified_mesh) \
-                              $(if $(filter sprite2d,$(ARC_MODULES_RESOLVED)),bindings/batch)
+                              $(if $(filter sprite2d,$(ARC_MODULES_RESOLVED)),bindings/batch bedrock/gfx/sprite_batch)
 ARC_SHADER_USERS_sdftext   := bedrock/gfx/sdf_text_pipeline
 ARC_SHADER_USERS_skinned   := bedrock/ozz/ozzutil
 ARC_SHADER_USERS_splat     := bedrock/splat/splat bedrock/splat/artmesh bedrock/splat/artsurface

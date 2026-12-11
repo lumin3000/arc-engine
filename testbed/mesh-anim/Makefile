@@ -73,6 +73,7 @@ ENGINE_C_SOURCES := \
     $(ENGINE_SRC)/bedrock/bridge/command_buffer.c \
     $(ENGINE_SRC)/bedrock/gfx/camera.c \
     $(ENGINE_SRC)/bedrock/gfx/draw.c \
+    $(ENGINE_SRC)/bedrock/gfx/sprite_batch.c \
     $(ENGINE_SRC)/bedrock/gfx/font_manager.c \
     $(ENGINE_SRC)/bedrock/gfx/graphics.c \
     $(ENGINE_SRC)/bedrock/gfx/material.c \
@@ -179,6 +180,7 @@ $(SKINNED_SHADER): $(ENGINE_SRC)/shader/skinned.glsl
 	$(SOKOL_SHDC) --input $(ENGINE_SRC)/shader/skinned.glsl --output $(SKINNED_SHADER) --slang metal_macos:hlsl5 --format sokol
 
 $(OBJ_DIR)/engine/bedrock/gfx/render.o \
+$(OBJ_DIR)/engine/bedrock/gfx/sprite_batch.o \
 $(OBJ_DIR)/engine/bedrock/gfx/graphics.o \
 $(OBJ_DIR)/engine/bedrock/gfx/pipeline_cache.o \
 $(OBJ_DIR)/engine/bindings/unified_mesh.o: $(GENERATED_SHADER)

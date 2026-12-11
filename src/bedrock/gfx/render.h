@@ -164,6 +164,15 @@ void core_render_frame_end(void);
 
 void reset_draw_frame(void);
 
+// The sprite batch (sprite2d module), called by the renderer at fixed points of
+// the frame. sprite_batch.c implements it; a build without the module links
+// sprite_batch_none.c, where the frame has no sprite batch.
+sg_image sprite_batch_init(void);                    // in render_init: returns the image bound as the atlas
+void sprite_batch_frame_begin(void);                 // start of a frame: empty the per-layer arrays
+void sprite_batch_upload(void);                      // before the swapchain pass: fill the quad buffers
+void sprite_batch_draw(const void *default_vs_mvp);  // in the pass, quad pipeline applied; VS_MVP_t of the frame
+void sprite_batch_draw_overlay(void);                // in the pass, after the last mesh queue
+
 void render_set_sway_head(float sway_head);
 
 float render_get_sway_head(void);

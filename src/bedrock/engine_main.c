@@ -358,10 +358,13 @@ static void engine_on_frame(void) {
 
   float base_ortho = g_cfg.base_ortho_size > 0.0f ? g_cfg.base_ortho_size
                                                   : 10.0f;
-  camera_set_ortho_size(camera_get_main(), base_ortho / ctx.gs->zoom_level);
+  const bool kernel_camera = !g_cfg.consumer_camera;
+  if (kernel_camera) {
+    camera_set_ortho_size(camera_get_main(), base_ortho / ctx.gs->zoom_level);
 
-  float aspect = (float)window_w / (float)window_h;
-  camera_set_aspect(camera_get_main(), aspect);
+    float aspect = (float)window_w / (float)window_h;
+    camera_set_aspect(camera_get_main(), aspect);
+  }
 
   double now = seconds_since_init();
   double dt = now - g_engine_state.last_frame_time;
@@ -384,7 +387,7 @@ static void engine_on_frame(void) {
     engine_host_toggle_fullscreen();
   }
 
-  if (!g_cfg.disable_default_camera_controls && !atomic_load(&camera_controls_blocked)) {
+  if (kernel_camera && !g_cfg.disable_default_camera_controls && !atomic_load(&camera_controls_blocked)) {
     // World Units (1 unit = 1 cell): 3.0 cells/sec is the engine
     // fallback. Games with large cell maps override via
     // Engine_Config.camera_pan_speed.
@@ -415,12 +418,14 @@ static void engine_on_frame(void) {
     ctx.gs->cam_pos[2] += dz * speed * ctx.delta_t;
   }
 
-  camera_set_position(camera_get_main(), ctx.gs->cam_pos[0], ctx.gs->cam_pos[1],
-                      ctx.gs->cam_pos[2]);
-  camera_set_rotation(camera_get_main(), ctx.gs->cam_rot[0], ctx.gs->cam_rot[1],
-                      ctx.gs->cam_rot[2]);
+  if (kernel_camera) {
+    camera_set_position(camera_get_main(), ctx.gs->cam_pos[0], ctx.gs->cam_pos[1],
+                        ctx.gs->cam_pos[2]);
+    camera_set_rotation(camera_get_main(), ctx.gs->cam_rot[0], ctx.gs->cam_rot[1],
+                        ctx.gs->cam_rot[2]);
+  }
 
-  if (!g_cfg.disable_default_camera_controls && !atomic_load(&camera_controls_blocked)) {
+  if (kernel_camera && !g_cfg.disable_default_camera_controls && !atomic_load(&camera_controls_blocked)) {
     // 键缩放在 -/= : Q/E 让位给消费者的游戏层快捷键 (滚轮缩放不变)。
     // 按时间而非按帧: 60fps 下与旧每帧倍率一致, 其他帧率下按住时长决定缩放量。
     const float zoom_before = ctx.gs->zoom_level;

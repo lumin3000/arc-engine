@@ -143,12 +143,6 @@ void vec2_normalize(Vec2 v, Vec2 out) {
   }
 }
 
-void get_sprite_size(Sprite_Name sprite, Vec2 out) {
-
-  extern void get_sprite_size_render(Sprite_Name sprite, Vec2 out);
-  get_sprite_size_render(sprite, out);
-}
-
 void xform_identity(Matrix4 out) {
   memset(out, 0, sizeof(Matrix4));
   out[0] = out[5] = out[10] = out[15] = 1.0f;

@@ -43,6 +43,13 @@ typedef struct {
     // Default (false) keeps linear filtering.
     bool nearest_sampling;
 
+    // If true, the consumer owns the main camera: the kernel neither applies
+    // the built-in camera controls nor rewrites the main camera's ortho size,
+    // aspect, position and rotation from its own state every frame. A consumer
+    // that draws with its own view and projection matrices sets this.
+    // Default (false) keeps the kernel-driven orthographic camera.
+    bool consumer_camera;
+
     // If true, the engine does NOT apply the built-in WASD pan, Q/E zoom,
     // and mouse-scroll zoom each frame. Default (false) keeps legacy
     // behaviour; UI-only or JS-driven games set this to true.

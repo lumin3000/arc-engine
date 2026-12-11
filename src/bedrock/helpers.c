@@ -185,23 +185,3 @@ float time_since(double time) {
   }
   return (float)(ctx.gs->game_time_elapsed - time);
 }
-
-void get_sprite_center_mass(Sprite_Name sprite, Vec2 out) {
-  Vec2 size;
-  get_sprite_size(sprite, size);
-
-  Vec2 offset;
-  Pivot pivot;
-  get_sprite_offset(sprite, offset, &pivot);
-
-  Vec2 pivot_scale;
-  scale_from_pivot(pivot, pivot_scale);
-
-  Vec2 center = {size[0] * pivot_scale[0], size[1] * pivot_scale[1]};
-
-  center[0] -= offset[0];
-  center[1] -= offset[1];
-
-  out[0] = center[0];
-  out[1] = center[1];
-}

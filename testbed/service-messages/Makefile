@@ -77,6 +77,7 @@ ENGINE_C_SOURCES := \
     $(ENGINE_SRC)/bedrock/bridge/command_buffer.c \
     $(ENGINE_SRC)/bedrock/gfx/camera.c \
     $(ENGINE_SRC)/bedrock/gfx/draw.c \
+    $(ENGINE_SRC)/bedrock/gfx/sprite_batch.c \
     $(ENGINE_SRC)/bedrock/gfx/font_manager.c \
     $(ENGINE_SRC)/bedrock/gfx/graphics.c \
     $(ENGINE_SRC)/bedrock/gfx/material.c \
@@ -135,6 +136,7 @@ $(SDFTEXT_SHADER): $(ENGINE_SRC)/shader/sdftext.glsl
 	cp $(SHADER_STAGE)/sdftext_shader.h $(SDFTEXT_SHADER)
 
 $(OBJ_DIR)/engine/bedrock/gfx/render.o \
+$(OBJ_DIR)/engine/bedrock/gfx/sprite_batch.o \
 $(OBJ_DIR)/engine/bedrock/gfx/graphics.o \
 $(OBJ_DIR)/engine/bedrock/gfx/pipeline_cache.o: $(GENERATED_SHADER)
 
