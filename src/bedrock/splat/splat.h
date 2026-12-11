@@ -53,7 +53,10 @@ typedef struct Splat_View {
     float radius;       // depth normalisation radius
     float near_dist;
     int art_w, art_h;   // art grid; samples target is 2x
-    float sky_phase, night, sky_tint[3], rain, clouds;
+    // The sun's place in its day (0 and 1 midnight, 0.5 noon), how far the lit picture is pulled
+    // towards sky_tint at night (0..1), and that colour.
+    float sky_phase, night, sky_tint[3];
+    float user[2];      // the consumer's, handed to splat_user.glsl as they are (scene.xy)
     float dither;
     float outline;      // 0 = reference look; 1 = dark contour on silhouettes and depth steps
     float outline_step; // world depth step that draws a contour when outline is on
@@ -156,32 +159,27 @@ Splat_Cloud *splat_cloud_from_mesh(const float *pos, const uint8_t *rgb, int ver
 Splat_Cloud *splat_cloud_from_views(const uint8_t *const views[4], int img_w, int img_h, int step,
                                     float world_per_px, int alpha_cut, int split_row,
                                     const uint32_t *pal, int pal_n);
-// Portrait variant for the Arc crew plates: a shallow, round-cornered section with broad
-// painted panels. The upper 40% trades crown for face height; the collar and hem stay registered.
-Splat_Cloud *splat_cloud_from_portrait(const uint8_t *const views[4], int img_w, int img_h, int step,
-                                    float world_per_px, int alpha_cut, int split_row,
-                                    const uint32_t *pal, int pal_n);
 
 // Configure once, before splat_init, to keep the baseline two-attachment path intact.
 // The last four finish fields are optional: quantize_levels (0 = off, else steps a channel) and its
 // ordered dither act on the finished picture; smooth_light (1) blends between ramp stops;
 // surface_noise scales lit surfaces by world-space value noise; noise_pixels (0 = fixed world
 // scale) is the period of its coarse octave in art pixels.
-// water_depth and atmo_grade (0 = off, 1 = full) control Beer-Lambert water depth/shoreline
-// shading and cool-warm atmospheric lighting contrast.
+// user is the consumer's: both values reach splat_user.glsl as they are (grain.z, grain.w).
 typedef struct {
     float outline, ridge, bloom, grade, dither, quantize_levels, quantize_dither, smooth_light, surface_noise, noise_pixels;
-    float water_depth, atmo_grade;
+    float user[2];
 } Splat_Post;
 void splat_configure_post(Splat_Post settings);
 bool splat_post_enabled(void);
 // A render-thread change to immutable caster geometry or its alpha mask.
 void splat_static_changed(void);
 void splat_enable_sun(const uint8_t ramp_indices[64][3]);
-void splat_snow_texture(const uint8_t *depth, int width, int height);
-// Water depth (G: 0 shore .. 255 deep) and shore/hull contact field (B: damp shore on land,
-// hull/bank darkening on water). Stored alongside snow (R) in the map environment field texture.
-void splat_env_water(const uint8_t *water_depth, const uint8_t *shore_occ, int width, int height);
+// Environment field: one RGBA8 texel a ground cell (1x1 world units, corner at the origin, rows
+// of z), sampled by splat_user.glsl as u_env. What a channel holds is the consumer's business.
+// Writes channel 0, 1 or 2 from width * height bytes; needs splat_enable_sun. A new size clears
+// the other channels.
+void splat_env_channel(int channel, const uint8_t *values, int width, int height);
 void splat_init(void);
 void splat_upload(const Splat_Cloud *c, const float view[16]);
 void splat_set_palette(const uint32_t *pal, int n);

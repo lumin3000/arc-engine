@@ -99,7 +99,7 @@ void noise_fill_grid(const NoiseNode *nodes, int node_count, int root_idx,
                      int width, int height, float *out);
 
 // ============================================================================
-// 双精度逐点求值路径 (arc-main 海图航行 plan 役0 留账「Terrain 13 s」, 2026-09-13)
+// 双精度逐点求值路径 (2026-09-13)
 //
 // 与上面的 float 网格路径不同, 本路径的目标是与 JS 实现 **逐位相同** (bit-exact):
 //   - 随机向量表用与 00_perlin.ts 完全相同的 double 字面量 (g_randoms_d)

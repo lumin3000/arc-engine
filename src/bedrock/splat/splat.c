@@ -90,35 +90,22 @@ Splat_Cloud *splat_cloud_load(const char *path) {
     return c;
 }
 
-// Arc-style front plates have the eyes one quarter of the way down and the collar at
-// two fifths. Give the brow less space and the face more; below the collar the plate is 1:1.
-static int portrait_row(int row, int height) {
-    const float t = (float)row / (float)(height - 1);
-    float src = t;
-    if (t < 0.16f) src = t * (0.25f / 0.16f);
-    else if (t < 0.40f) src = 0.25f + (t - 0.16f) * (0.15f / 0.24f);
-    return (int)lroundf(src * (float)(height - 1));
-}
-
 // see splat.h; the dab shape follows ink-studio's builder disc(): Sigma = st^2 I + (sn^2 - st^2) n n^T
-static Splat_Cloud *cloud_from_views(const uint8_t *const views[4], int img_w, int img_h, int step,
+Splat_Cloud *splat_cloud_from_views(const uint8_t *const views[4], int img_w, int img_h, int step,
                                     float world_per_px, int alpha_cut, int split_row,
-                                    const uint32_t *pal, int pal_n, bool front_panel) {
+                                    const uint32_t *pal, int pal_n) {
     if (step < 1 || img_w < 2 || img_h < 2 || pal_n < 1 || pal_n > SPLAT_MAX_PALETTE) SPLAT_FATAL("[splat] bad from_views parameters\n");
     const float st = 0.95f * world_per_px * (float)step, sn = 0.51f * st, pi2 = 6.2831853f;
-    // The portrait side plate is shallower so a diagonal heading still shows both cheeks.
-    const float profile_depth = front_panel ? 0.63f : 1.0f;
     // per sampled row: centre and half-width of the opaque run in each view (half < 0 = no ring)
     const int rows = img_h / step + 1;
     float *mid = malloc(sizeof(float) * 4 * (size_t)rows), *half = malloc(sizeof(float) * 4 * (size_t)rows);
     for (int ri = 0; ri < rows; ri++) {
         const int j = ri * step;
         int ok = j > 0 && j < img_h;
-        const int src_j = front_panel && ok ? portrait_row(j, img_h) : j;
         for (int v = 0; v < 4 && ok; v++) {
             int l = img_w, r = -1;
             for (int k = 0; k < img_w; k++)
-                if (views[v][((size_t)src_j * img_w + k) * 4 + 3] > alpha_cut) {
+                if (views[v][((size_t)j * img_w + k) * 4 + 3] > alpha_cut) {
                     if (k < l) l = k;
                     r = k;
                 }
@@ -149,9 +136,8 @@ static Splat_Cloud *cloud_from_views(const uint8_t *const views[4], int img_w, i
     for (int ri = 1; ri < rows; ri++) {
         if (half[ri * 4] < 0) continue;
         const int j = ri * step;
-        const int src_j = front_panel ? portrait_row(j, img_h) : j;
         const float *M = mid + ri * 4, *H = half + ri * 4;
-        const float rx = 0.5f * (H[0] + H[2]) * world_per_px, rz = 0.5f * (H[1] + H[3]) * world_per_px * profile_depth;
+        const float rx = 0.5f * (H[0] + H[2]) * world_per_px, rz = 0.5f * (H[1] + H[3]) * world_per_px;
         const float y = (float)(img_h - 1 - j) * world_per_px;
         const float bone = j < split_row ? 1.0f : 0.0f;
         // the ring above (one sampled row up the image): where it is narrower, this row's top is
@@ -160,51 +146,39 @@ static Splat_Cloud *cloud_from_views(const uint8_t *const views[4], int img_w, i
         float urx = 0.0f, urz = 0.0f;
         if (up >= 1 && half[up * 4] >= 0) {
             urx = 0.5f * (half[up * 4] + half[up * 4 + 2]) * world_per_px;
-            urz = 0.5f * (half[up * 4 + 1] + half[up * 4 + 3]) * world_per_px * profile_depth;
+            urz = 0.5f * (half[up * 4 + 1] + half[up * 4 + 3]) * world_per_px;
         }
         // dabs round the ring about one dab width apart
         int ring = (int)ceilf(pi2 * fmaxf(rx, rz) / (0.9f * st));
-        // Keep the diagonals in register from row to row; a coarse cheek still needs
-        // enough samples across the painted plate for the two eyes to stay separate.
-        if (front_panel && src_j < img_h * 2 / 5) ring = ((ring * 3 / 2 + 7) / 8) * 8;
         ring = ring < 16 ? 16 : ring > 256 ? 256 : ring;
         for (int k = 0; k < ring; k++) {
             const float a = pi2 * (float)k / (float)ring, dx = cosf(a), dz = sinf(a);
             // the facing front/back view and side view, and where the point falls across each (-1..1)
             const int fv = dz < 0 ? 0 : 2, sv = dx > 0 ? 1 : 3;
-            // A rounded rectangular section gives both eyes room on a near-flat cheek.
-            // x^4 + z^4 = 1; the generic shell remains elliptical.
-            const float ux = dx * dx, uz = dz * dz;
-            const float gain = front_panel ? 1.0f / sqrtf(sqrtf(ux * ux + uz * uz)) : 1.0f;
-            const float ft = (dz < 0 ? dx : -dx) * gain, stt = (dx > 0 ? dz : -dz) * gain;
-            // On a portrait keep each eye, fringe and collar on the same painted panel.
-            // Feather into the true profile only at the temple. Back views retain their own plate.
-            float w = dx * dx;
-            if (front_panel) {
-                const float t = fminf(1.0f, fmaxf(0.0f, (fabsf(dx) - 0.80f) / 0.17f));
-                w = t * t * (3.0f - 2.0f * t);
-            }
+            const float ft = dz < 0 ? dx : -dx, stt = dx > 0 ? dz : -dz;
+            // the side view's share of the colour
+            const float w = dx * dx;
             const int fk = (int)lroundf(M[fv] + H[fv] * ft), sk = (int)lroundf(M[sv] + H[sv] * stt);
-            const uint8_t *fp = views[fv] + ((size_t)src_j * img_w + fk) * 4, *sp = views[sv] + ((size_t)src_j * img_w + sk) * 4;
+            const uint8_t *fp = views[fv] + ((size_t)j * img_w + fk) * 4, *sp = views[sv] + ((size_t)j * img_w + sk) * 4;
             if ((float)fp[3] * (1.0f - w) + (float)sp[3] * w < (float)alpha_cut) continue;
             uint32_t rgb = 0;
             for (int c = 0; c < 3; c++) {
                 const uint32_t cc = (uint32_t)lroundf((float)fp[c] * (1.0f - w) + (float)sp[c] * w);
                 rgb |= (cc > 255 ? 255 : cc) << (8 * c);
             }
-            const float nx = (front_panel ? dx * ux : dx) * rz, nz = (front_panel ? dz * uz : dz) * rx;
+            const float nx = dx * rz, nz = dz * rx;
             const float nl = sqrtf(nx * nx + nz * nz);
             const float nv[3] = {nl > 0 ? nx / nl : dx, 0.0f, nl > 0 ? nz / nl : dz};
-            const float p[3] = {gain * rx * dx, y, gain * rz * dz};
+            const float p[3] = {rx * dx, y, rz * dz};
             FV_PUSH(p, nv, rgb, bone);
             // ledge: from the outline above (or the axis at the top) out to this ring
-            const float in_r = gain * sqrtf(urx * urx * dx * dx + urz * urz * dz * dz), out_r = gain * sqrtf(rx * rx * dx * dx + rz * rz * dz * dz);
+            const float in_r = sqrtf(urx * urx * dx * dx + urz * urz * dz * dz), out_r = sqrtf(rx * rx * dx * dx + rz * rz * dz * dz);
             const float upn[3] = {0.0f, 1.0f, 0.0f};
             // a ledge takes its colour a little further down the views: the outline runs along the
             // silhouette's top edge, and a dark rim would otherwise be laid over the whole top
             uint32_t lrgb = 0;
             if (out_r - st > in_r + 0.5f * st) {
-                const int jj = src_j + 6 < img_h ? src_j + 6 : img_h - 1;
+                const int jj = j + 6 < img_h ? j + 6 : img_h - 1;
                 const uint8_t *fq = views[fv] + ((size_t)jj * img_w + fk) * 4, *sq = views[sv] + ((size_t)jj * img_w + sk) * 4;
                 for (int c = 0; c < 3; c++) {
                     const uint32_t cc = (uint32_t)lroundf((float)fq[c] * (1.0f - w) + (float)sq[c] * w);
@@ -219,7 +193,7 @@ static Splat_Cloud *cloud_from_views(const uint8_t *const views[4], int img_w, i
             if (ri == last) {
                 // sole: downward dabs from this ring in to the axis, darkened (it is in shade). The colour is
                 // taken a little further up the views: the lowest row is the silhouette's dark outline
-                const int jj = src_j - 10 > 0 ? src_j - 10 : src_j;
+                const int jj = j - 10 > 0 ? j - 10 : j;
                 const uint8_t *fq = views[fv] + ((size_t)jj * img_w + fk) * 4, *sq = views[sv] + ((size_t)jj * img_w + sk) * 4;
                 const int lit = (float)fq[3] * (1.0f - w) + (float)sq[3] * w >= (float)alpha_cut;
                 uint32_t srgb = 0;
@@ -259,18 +233,6 @@ static Splat_Cloud *cloud_from_views(const uint8_t *const views[4], int img_w, i
     }
     c->radius = sqrtf(r2);
     return c;
-}
-
-Splat_Cloud *splat_cloud_from_views(const uint8_t *const views[4], int img_w, int img_h, int step,
-                                    float world_per_px, int alpha_cut, int split_row,
-                                    const uint32_t *pal, int pal_n) {
-    return cloud_from_views(views, img_w, img_h, step, world_per_px, alpha_cut, split_row, pal, pal_n, false);
-}
-
-Splat_Cloud *splat_cloud_from_portrait(const uint8_t *const views[4], int img_w, int img_h, int step,
-                                    float world_per_px, int alpha_cut, int split_row,
-                                    const uint32_t *pal, int pal_n) {
-    return cloud_from_views(views, img_w, img_h, step, world_per_px, alpha_cut, split_row, pal, pal_n, true);
 }
 
 Splat_Cloud *splat_cloud_from_icon(const uint8_t *rgba, int img_w, int img_h, int step, float world_per_px,
@@ -703,9 +665,9 @@ static struct {
 void splat_static_changed(void) { static_generation++; }
 static sg_pipeline cast_pip, skin_cast_pip, clear_shadow_pip;
 #define CASTER_NONE 1.0e4f  // as in splat.glsl
-static sg_image snow_image;
-static sg_view snow_texture;
-static int snow_width,snow_height;
+static sg_image env_image;
+static sg_view env_texture;
+static int env_width,env_height;
 static uint8_t *env_field;
 static bool env_dirty;
 void splat_enable_sun(const uint8_t indices[64][3]) {
@@ -719,34 +681,25 @@ void splat_enable_sun(const uint8_t indices[64][3]) {
     }
 }
 static void env_ensure(int w, int h) {
-    if (w == snow_width && h == snow_height && env_field && snow_image.id) return;
-    if (snow_image.id) { sg_destroy_view(snow_texture); sg_destroy_image(snow_image); }
+    if (w == env_width && h == env_height && env_field && env_image.id) return;
+    if (env_image.id) { sg_destroy_view(env_texture); sg_destroy_image(env_image); }
     free(env_field);
     size_t n = (size_t)w * (size_t)h;
     env_field = calloc(n, 4);
     if (!env_field) SPLAT_FATAL("[splat] allocating environment field\n");
     for (size_t i = 0; i < n; i++) env_field[i * 4 + 3] = 255;
-    snow_image = sg_make_image(&(sg_image_desc){.width=w,.height=h,.pixel_format=SG_PIXELFORMAT_RGBA8,
+    env_image = sg_make_image(&(sg_image_desc){.width=w,.height=h,.pixel_format=SG_PIXELFORMAT_RGBA8,
         .usage.stream_update=true,.label="env-field"});
-    snow_texture = sg_make_view(&(sg_view_desc){.texture.image=snow_image});
-    snow_width = w; snow_height = h;
+    env_texture = sg_make_view(&(sg_view_desc){.texture.image=env_image});
+    env_width = w; env_height = h;
     env_dirty = true;
 }
-void splat_snow_texture(const uint8_t *depth,int w,int h) {
+void splat_env_channel(int channel, const uint8_t *values, int w, int h) {
+    if (channel < 0 || channel > 2 || !values) SPLAT_FATAL("[splat] environment field: channel 0..2 and its values expected\n");
     if(!live_sun || w<=0 || h<=0) return;
     env_ensure(w, h);
     size_t n = (size_t)w * (size_t)h;
-    for (size_t i = 0; i < n; i++) env_field[i * 4 + 0] = depth[i];
-    env_dirty = true;
-}
-void splat_env_water(const uint8_t *water_depth, const uint8_t *shore_occ, int w, int h) {
-    if(!live_sun || w<=0 || h<=0) return;
-    env_ensure(w, h);
-    size_t n = (size_t)w * (size_t)h;
-    for (size_t i = 0; i < n; i++) {
-        env_field[i * 4 + 1] = water_depth ? water_depth[i] : 0;
-        env_field[i * 4 + 2] = shore_occ ? shore_occ[i] : 0;
-    }
+    for (size_t i = 0; i < n; i++) env_field[i * 4 + channel] = values[i];
     env_dirty = true;
 }
 static Splat_Post post;
@@ -1179,7 +1132,7 @@ void splat_init(void) {
     }
     if(live_sun){
         const uint8_t bare=0;
-        splat_snow_texture(&bare,1,1);
+        splat_env_channel(0,&bare,1,1);
     }
     bone_image_make(256);
     S.bone_data = calloc((size_t)SPLAT_MAX_SKIN_INSTANCES * SPLAT_MAX_BONES * 12, sizeof(float));
@@ -2519,7 +2472,7 @@ static void render_sun(fs_resolve_params_t *p){
     }
     const float dusk=1-fminf(1,fabsf(elevation)*3);
     p->skyTint=(Splat_Vec4){{eye->sky_tint[0],eye->sky_tint[1],eye->sky_tint[2],.60f*eye->night+.10f*dusk}};
-    p->weather=(Splat_Vec4){{eye->rain,eye->clouds,eye->lamp_seconds,eye->lamp_height}};
+    p->scene=(Splat_Vec4){{eye->user[0],eye->user[1],eye->lamp_seconds,eye->lamp_height}};
     p->lightRect=(Splat_Vec4){{S.lamp_x,S.lamp_z,S.lamp_w,S.lamp_h}};
     memcpy(p->ramps,material_ramps,sizeof material_ramps);
 }
@@ -2545,8 +2498,8 @@ void splat_render_offscreen(void) {
     }
     blended_prepare(&S.samples);
     if (!live_sun) prepare_detail_regions();
-    if (live_sun && env_dirty && env_field && snow_image.id) {
-        sg_update_image(snow_image, &(sg_image_data){.mip_levels[0] = {env_field, (size_t)snow_width * (size_t)snow_height * 4}});
+    if (live_sun && env_dirty && env_field && env_image.id) {
+        sg_update_image(env_image, &(sg_image_data){.mip_levels[0] = {env_field, (size_t)env_width * (size_t)env_height * 4}});
         env_dirty = false;
     }
     fs_resolve_params_t rp={0};
@@ -2570,7 +2523,7 @@ void splat_render_offscreen(void) {
         if (!S.view.plain_finish) {
             rp.finish=(Splat_Vec4){{post.quantize_levels,post.quantize_dither,post.smooth_light,post.surface_noise}};
         }
-        rp.grain=(Splat_Vec4){{S.view.plain_finish ? 0.0f : post.noise_pixels,S.view.bypass_palette ? 1.0f : 0.0f,post.water_depth,post.atmo_grade}};
+        rp.grain=(Splat_Vec4){{S.view.plain_finish ? 0.0f : post.noise_pixels,S.view.bypass_palette ? 1.0f : 0.0f,post.user[0],post.user[1]}};
         rp.depth_scale.v[0]=1.0f/(2.0f*S.view.radius);
         rp.opts.v[1]*=post.dither;
         for (int k=1;k<=S.own_n;k++) rp.own[k].v[1]*=post.dither;
@@ -2599,7 +2552,9 @@ void splat_render_offscreen(void) {
             [VIEW_u_lamps] = post_enabled ? S.lamp_tex : (sg_view){0},
             [VIEW_u_shadow] = rp.shadowGrid.v[3] > 0 ? static_shadow.surface_tex : S.native.surface_tex,
             [VIEW_u_dynamic_shadow] = rp.shadowGrid.v[3] > 0 ? dynamic_shadow.surface_tex : S.native.surface_tex,
-            [VIEW_u_snow] = live_sun ? snow_texture : S.native.normal_tex,
+#ifdef VIEW_u_env // absent when splat_user.glsl does not sample the environment field
+            [VIEW_u_env] = live_sun ? env_texture : S.native.normal_tex,
+#endif
             [VIEW_u_half] = post_enabled && post.bloom==0 ? S.native.color_tex : bloom_levels[0].texture,
             [VIEW_u_quarter] = post_enabled && post.bloom==0 ? S.native.color_tex : bloom_levels[1].texture,
         },
@@ -2804,7 +2759,7 @@ Splat_Stats splat_stats(void) {
         st.shadow_redraws=shadow_redraws;
         st.shadow_dynamic_frames=shadow_dynamic_frames;
         st.target_bytes+=((uint64_t)static_shadow.w*static_shadow.h+
-                          (uint64_t)dynamic_shadow.w*dynamic_shadow.h)*6+(uint64_t)snow_width*snow_height;
+                          (uint64_t)dynamic_shadow.w*dynamic_shadow.h)*6+(uint64_t)env_width*env_height;
     }
     st.translucent_drawn = S.layers[1].drawn;
     st.translucent_active = st.translucent_drawn > 0;

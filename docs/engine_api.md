@@ -98,6 +98,7 @@ the header used by these builds and has not received this local extension.
 | 代码块 | 所在阶段 | 钩子 | 作用 |
 |---|---|---|---|
 | `splat_user_resolve` | 光照合成（`fs_resolve_post`、`fs_resolve_layer_post`） | `splat_user_dither` | 某材质类别吃多少调色板抖动和成品抖动 |
+| | | `splat_user_sun_share` | 阳光到达像素的份额（投影之后还要扣掉什么） |
 | | | `splat_user_light_level` | 像素的受光强度 |
 | | | `splat_user_surface` | 替换受光后的表面颜色；返回 true 则不加引擎的表面颗粒 |
 | | | `splat_user_cover` | 表面颗粒之后的覆盖效果 |
@@ -108,4 +109,13 @@ the header used by these builds and has not received this local extension.
 | `splat_user_artsurface_fs` | 表面片元 | `splat_user_surface_colour` | 某表面种类的颜色（图案） |
 
 材质类别、网格标签范围和引擎自己处理的表面种类是 `splat.glsl` 里 `@block splat_material` 的具名常量。使用方类别 A 到 D 在引擎里都按普通材质受光，各自代表什么由使用方的钩子决定。
+
+使用方数据（引擎只负责送到着色器，不解释含义）：
+
+- `Splat_View.user[2]`：每帧随视图设置，着色器里是 `scene.x`、`scene.y`。
+- `Splat_Post.user[2]`：`splat_configure_post` 时设置，着色器里是 `grain.z`、`grain.w`。
+- 环境场：`splat_env_channel(channel, values, width, height)` 写 0 到 2 号通道，每个地面格一个字节；着色器里是贴图 `u_env`，辅助函数 `sampleEnvField(xz)` 做双线性采样。使用方的钩子不采样它时，sokol-shdc 会把这张贴图从着色器里删掉，引擎随之不再绑定。
+- 表面顶点的 `material` 四个字节：第 0 个是表面种类（14、15 由引擎处理），其余三个留给使用方。
+
+`Splat_View` 的 `sky_phase`、`night`、`sky_tint` 仍由引擎解释：太阳在一天里的位置、夜间向天色靠拢的程度、天色。
 

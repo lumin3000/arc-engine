@@ -10,6 +10,8 @@
 @block splat_user_resolve
 // x = share of the palette dither a pixel of this material class takes, y = share of the finish dither.
 vec2 splat_user_dither(float material) { return vec2(1.0); }
+// Share of the sun that reaches the pixel (0..1); `shadow` is what the cast shadows leave.
+float splat_user_sun_share(vec3 world, float shadow) { return shadow; }
 // Light level of the pixel (0 dark .. about 1 full sun); `level` is the engine's.
 float splat_user_light_level(SplatLitPixel lit, float level) { return level; }
 // May replace the lit colour of the pixel. Returns true to leave out the engine's surface grain.

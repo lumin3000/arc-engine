@@ -610,7 +610,7 @@ static JSValue js_imgui_draw_rect_stroke(JSContext *ctx, JSValueConst this_val,
 }
 
 // imgui.draw_line(x0, y0, x1, y1, r, g, b, a, [thickness]) — 线段
-// (arc-main 海图航行 plan 役1: 海图罗盘线/斜向装饰, 此前只有 rect 原语画不了斜线)
+// (此前只有 rect 原语, 画不了斜线)
 static JSValue js_imgui_draw_line(JSContext *ctx, JSValueConst this_val,
                                   int argc, JSValueConst *argv) {
   if (argc < 8)

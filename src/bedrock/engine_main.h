@@ -67,11 +67,11 @@ typedef struct {
     int js_exec_timeout_ms;
 
     // Optional: override paths for jtask bootstrap and the main JS entry.
-    // Useful for consumers that bundle arc-engine as a submodule, where
+    // Useful for consumers that bundle the engine as a submodule, where
     // the default "external/jtask/..." is not where jtask actually lives.
-    // Typical values for a consumer using arc-engine as submodule at
-    // ./external/arc-engine/ :
-    //   .jtask_bootstrap_path  = "external/arc-engine/external/jtask/jslib/bootstrap.js"
+    // Typical values for a consumer with the engine as a submodule at
+    // ./external/<engine>/ :
+    //   .jtask_bootstrap_path  = "external/<engine>/external/jtask/jslib/bootstrap.js"
     //   .js_main_script_path   = "scripts/main.js"  // or leave NULL; game keeps its own
     const char *jtask_bootstrap_path;
     const char *js_main_script_path;

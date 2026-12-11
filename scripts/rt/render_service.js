@@ -1,4 +1,4 @@
-// arc-engine render service.
+// The engine's render service.
 //
 // The frame loop only. Owns:
 //   - jtask service registration ("render" + "game")

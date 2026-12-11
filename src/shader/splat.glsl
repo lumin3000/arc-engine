@@ -788,7 +788,7 @@ layout(binding=1) uniform fs_resolve_params {
     vec4 shadowOffset; // static storage offset in UV after an integer-texel pan
     vec4 sunVector;
     vec4 skyTint;
-    vec4 weather; // rain, cloud opacity, animation seconds, lamp height
+    vec4 scene;   // x, y = Splat_View.user, for splat_user.glsl; z = animation seconds; w = lamp height
     vec4 lightRect;
     vec4 ramps[64];
     vec4 effect; // depth outline, convex ridge, bloom, grade
@@ -796,7 +796,7 @@ layout(binding=1) uniform fs_resolve_params {
     vec4 bloom_grid;  // x, y = offset (0..3) of the world-anchored bloom blocks in native pixels
     vec4 own[16]; // own palette k (1..15): x = size, y = dither
     vec4 finish;  // x = quantise steps a channel (0 = off), y = its dither, z = 1: continuous ramp light, w = surface noise
-    vec4 grain;   // x = coarse noise period in art pixels, y = 1: bypass 64-colour world palette, z = water depth, w = atmosphere grade
+    vec4 grain;   // x = coarse noise period in art pixels, y = 1: bypass 64-colour world palette; z, w = Splat_Post.user, for splat_user.glsl
 };
 @image_sample_type u_scene unfilterable_float
 layout(binding=0) uniform texture2D u_scene;
@@ -819,7 +819,7 @@ layout(binding=8) uniform texture2D u_surface;
 layout(binding=9) uniform texture2D u_shadow;
 @image_sample_type u_dynamic_shadow unfilterable_float
 layout(binding=13) uniform texture2D u_dynamic_shadow;
-layout(binding=10) uniform texture2D u_snow;
+layout(binding=10) uniform texture2D u_env;
 #endif
 #ifdef SOFT_LAYER
 @image_sample_type u_layer unfilterable_float
@@ -880,7 +880,7 @@ vec3 fragmentLamps(vec3 world,vec3 normal){
     for(int i=0;i<int(span.y);i++){
         int id=int(span.x)+i;
         vec4 lamp=texelFetch(sampler2D(u_lamps,u_smp),ivec2(id%width,id/width),0);
-        vec4 profile=vec4(lamp.w,weather.w,.025,1.0);
+        vec4 profile=vec4(lamp.w,scene.w,.025,1.0);
         if(lamp.w<0.0){
             int p=int(-lamp.w);
             profile=texelFetch(sampler2D(u_lamps,u_smp),ivec2(p%width,p/width),0);
@@ -888,7 +888,7 @@ vec3 fragmentLamps(vec3 world,vec3 normal){
         vec3 delta=vec3(lamp.x,profile.y,lamp.y)-world;
         float dist=length(delta);
         float fade=max(0.0,1.0-dist/lamp.z);
-        float flicker=profile.w*(1.0+profile.z*sin(5.0*(weather.z+dot(floor(lamp.xy),vec2(1.7,2.1)))));
+        float flicker=profile.w*(1.0+profile.z*sin(5.0*(scene.z+dot(floor(lamp.xy),vec2(1.7,2.1)))));
         int rgb=int(profile.x);
         vec3 lampColor=vec3(rgb>>16,(rgb>>8)&255,rgb&255)/255.0;
         energy+=lampColor*fade*fade*(.20+1.15*max(dot(normal,delta/max(.01,dist)),0.0))*flicker;
@@ -905,16 +905,16 @@ vec3 reconstructWorld(ivec2 pixel, float surfZ, mat3 toWorld) {
     return toWorld * eye;
 }
 vec4 sampleEnvField(vec2 xz) {
-    ivec2 ext = textureSize(sampler2D(u_snow, u_smp), 0);
+    ivec2 ext = textureSize(sampler2D(u_env, u_smp), 0);
     if (ext.x <= 1 || ext.y <= 1) return vec4(0.0);
     vec2 f = xz - 0.5;
     ivec2 i0 = clamp(ivec2(floor(f)), ivec2(0), ext - 1);
     ivec2 i1 = min(i0 + 1, ext - 1);
     vec2 t = clamp(f - vec2(i0), 0.0, 1.0);
-    vec4 c00 = texelFetch(sampler2D(u_snow, u_smp), ivec2(i0.x, i0.y), 0);
-    vec4 c10 = texelFetch(sampler2D(u_snow, u_smp), ivec2(i1.x, i0.y), 0);
-    vec4 c01 = texelFetch(sampler2D(u_snow, u_smp), ivec2(i0.x, i1.y), 0);
-    vec4 c11 = texelFetch(sampler2D(u_snow, u_smp), ivec2(i1.x, i1.y), 0);
+    vec4 c00 = texelFetch(sampler2D(u_env, u_smp), ivec2(i0.x, i0.y), 0);
+    vec4 c10 = texelFetch(sampler2D(u_env, u_smp), ivec2(i1.x, i0.y), 0);
+    vec4 c01 = texelFetch(sampler2D(u_env, u_smp), ivec2(i0.x, i1.y), 0);
+    vec4 c11 = texelFetch(sampler2D(u_env, u_smp), ivec2(i1.x, i1.y), 0);
     return mix(mix(c00, c10, t.x), mix(c01, c11, t.x), t.y);
 }
 // What the lighting pass knows about the pixel it lights, for the hooks of splat_user.glsl.
@@ -956,8 +956,7 @@ vec3 daylightColor(vec3 base,int ownPalette,ivec2 pixel,vec4 surface){
             }
         }
     }
-    float cloud=.5+.5*sin(world.x*.12+world.z*.06+weather.z*.07+.8*sin(world.z*.11-weather.z*.04));
-    float sunShare=shadow*(1.0-.52*weather.y*smoothstep(.33,.79,cloud));
+    float sunShare=splat_user_sun_share(world,shadow);
     vec3 lamps=fragmentLamps(world,n);
     float lampLevel=max(lamps.r,max(lamps.g,lamps.b));
     float daylight=sunVector.w;

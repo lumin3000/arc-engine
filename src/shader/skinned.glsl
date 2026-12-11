@@ -105,7 +105,7 @@ void main() {
     vec3 nrm = normalize(fs_nrm);
 
     // ---- Step 1: Half-Lambert toon shading (UTS2 style) ----
-    // Light from upper-left-front, adapted for Arc top-down view
+    // Light from upper-left-front, for a view from above
     vec3 light_dir = normalize(vec3(-0.3, 0.8, 0.5));
 
     // Half-Lambert: remap -1~1 to 0~1 for softer shading

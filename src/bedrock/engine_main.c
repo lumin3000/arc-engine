@@ -510,7 +510,7 @@ static void parse_args(int argc, char *argv[]) {
 
 // ---------------------------------------------------------------------------
 // Process singleton lock. Opt-in via Engine_Config.app_name. Enforces "no
-// two arc-engine processes with the same app_name running simultaneously".
+// two engine processes with the same app_name running simultaneously".
 // Motivated by an automation incident where an AI loop launched 14
 // concurrent blueprinter instances on the user's machine because nothing
 // prevented it. The fd is held until process exit; kernel auto-releases
@@ -693,7 +693,7 @@ int arc_engine_run(Arc_Engine *eng) {
   // 放不下被系统夹成 1280×701，金图 size mismatch。这里抢先把进程设成
   // per-monitor 感知；sokol 随后的 SetProcessDpiAwareness 失败即保持
   // window_scale=1，窗口/帧缓冲按物理像素精确 1280×720。仅测试开关下生效，
-  // 正常 make arc 仍由系统按缩放放大。
+  // 正常启动仍由系统按缩放放大。
   if (getenv("ARC_WINDOW_MAIN_DISPLAY")) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
   }
