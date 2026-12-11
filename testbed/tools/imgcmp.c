@@ -1,7 +1,8 @@
 // imgcmp - compares a screenshot with its expected image, pixel by pixel.
 //
-// usage: imgcmp <actual.png> <expected.png> <channel_tolerance> <max_differing_pixels>
+// usage: imgcmp <actual.png> <expected.png> <channel_tolerance> <max_differing_pixels> [x0,y0,x1,y1]
 //   A pixel differs when any of its R, G, B channels is off by more than channel_tolerance.
+//   Pixels with x0 <= x < x1 and y0 <= y < y1 are left out of the comparison.
 // exit code: 0 = at most max_differing_pixels differ; 1 = more differ, or the sizes differ;
 //            2 = usage or file error.
 
@@ -20,8 +21,11 @@ static int parse_count(const char *text, long *out) {
 
 int main(int argc, char **argv) {
   long tolerance, max_differing;
-  if (argc != 5 || !parse_count(argv[3], &tolerance) || !parse_count(argv[4], &max_differing)) {
-    fprintf(stderr, "usage: imgcmp <actual.png> <expected.png> <channel_tolerance> <max_differing_pixels>\n");
+  int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+  char tail;
+  if ((argc != 5 && argc != 6) || !parse_count(argv[3], &tolerance) || !parse_count(argv[4], &max_differing) ||
+      (argc == 6 && (sscanf(argv[5], "%d,%d,%d,%d%c", &x0, &y0, &x1, &y1, &tail) != 4 || x0 < 0 || y0 < 0 || x1 < x0 || y1 < y0))) {
+    fprintf(stderr, "usage: imgcmp <actual.png> <expected.png> <channel_tolerance> <max_differing_pixels> [x0,y0,x1,y1]\n");
     return 2;
   }
   int aw, ah, ew, eh, channels;
@@ -39,9 +43,12 @@ int main(int argc, char **argv) {
     fprintf(stderr, "imgcmp: FAIL size %dx%d, expected %dx%d (%s)\n", aw, ah, ew, eh, argv[1]);
     return 1;
   }
-  long pixels = (long)aw * ah, differing = 0;
+  long pixels = 0, differing = 0;
   int max_diff = 0;
-  for (long i = 0; i < pixels; i++) {
+  for (long i = 0; i < (long)aw * ah; i++) {
+    int x = (int)(i % aw), y = (int)(i / aw);
+    if (x >= x0 && x < x1 && y >= y0 && y < y1) continue;
+    pixels++;
     int worst = 0;
     for (int c = 0; c < 3; c++) {
       int d = abs((int)actual[i * 3 + c] - (int)expected[i * 3 + c]);
