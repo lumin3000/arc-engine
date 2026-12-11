@@ -14,8 +14,16 @@
       "dir": "service-messages",
       "modules": ["core", "headless"],
       "windowed": false,
-      "estimated_seconds": 15,
-      "description": "8-service shared-reference and cyclic message stress under ASan/TSan, serialization protocol checks, and 16 MiB per-service memory limit isolation"
+      "estimated_seconds": 100,
+      "description": "8-service shared-reference and cyclic message stress under ASan/TSan, serialization protocol checks, 16 MiB per-service memory limit isolation, and 100 concurrent file loads with one buffer and single-use handle per read"
+    },
+    {
+      "name": "mesh-anim",
+      "dir": "mesh-anim",
+      "modules": ["core", "gfx", "anim", "headless"],
+      "windowed": false,
+      "estimated_seconds": 5,
+      "description": "6,000 instanced meshes plus 300 mesh draws per frame and one ozz skinned actor on the dummy graphics backend (draw counts and pose checked, no pixels), and fatal exit when the mesh queue (16,384), instanced request queue (1,024), or instance pool (8,192) is exceeded"
     }
   ]
 }

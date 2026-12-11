@@ -267,6 +267,35 @@ const S = {
     return input;
   },
 
+  // Reads three files, then collects them out of order, so several buffers owned by this
+  // worker thread are pending while the other peers do the same.
+  load_burst(files: { path: string; bytes: number; length: number; digest: number }[], rounds: number) {
+    const loaderRef = globalThis.loader;
+    let verified = 0;
+    for (let round = 0; round < rounds; round++) {
+      const picked = [0, 1, 2].map((k) => files[(myIndex * 11 + round * 3 + k) % files.length]);
+      const handles = picked.map((file) => {
+        const res = loaderRef.read(file.path);
+        if (!res || res.size !== file.bytes) {
+          throw new Error(`peer ${myIndex} read ${file.path}: ${JSON.stringify(res)} expected ${file.bytes} bytes`);
+        }
+        return res.handle;
+      });
+      for (const k of [2, 0, 1]) {
+        const text = loaderRef.take_string(handles[k]);
+        let h = 0x811c9dc5;
+        for (let i = 0; i < text.length; i++) {
+          h = Math.imul(h ^ text.charCodeAt(i), 0x01000193) >>> 0;
+        }
+        if (text.length !== picked[k].length || h !== picked[k].digest) {
+          throw new Error(`peer ${myIndex} round ${round}: ${picked[k].path} content mismatch`);
+        }
+        verified += 1;
+      }
+    }
+    return verified;
+  },
+
   stats() {
     return {
       peer: myIndex,

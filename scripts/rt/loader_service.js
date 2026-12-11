@@ -12,6 +12,8 @@ const S = {
   },
 };
 
+// Each read is its own buffer. The reply carries a single-use handle and whoever receives
+// it owns the buffer until it calls loader.take_string(handle).
 S.load = function (msg) {
   const path = msg.path;
   if (!path) {
@@ -45,11 +47,6 @@ S.load_for_game = function (msg) {
   } else {
     jtask.log.error("[loader_service] Game service not found!");
   }
-};
-
-S.free = function (msg) {
-  loader.free();
-  return { ok: true };
 };
 
 jtask.fork(function () {

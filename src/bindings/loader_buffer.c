@@ -1,4 +1,5 @@
 
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -17,10 +18,31 @@
 #include "quickjs.h"
 #include "../bedrock/platform_path.h"
 
-static char *g_buffer = NULL;
-static size_t g_size = 0;
-static size_t g_capacity = 0;
+// Buffers produced by loader.read and not yet collected. Every worker thread's JS
+// context shares this table: a buffer is read on one service's thread and collected
+// on another's, and the handle travelling in the message is the only owner.
+typedef struct {
+  uint64_t handle;
+  char *data;
+  size_t size;
+} Pending_Read;
 
+static atomic_flag g_pending_lock = ATOMIC_FLAG_INIT;
+static Pending_Read *g_pending = NULL;
+static size_t g_pending_count = 0;
+static size_t g_pending_capacity = 0;
+static uint64_t g_next_handle = 1;
+
+static void pending_lock(void) {
+  while (atomic_flag_test_and_set_explicit(&g_pending_lock, memory_order_acquire)) {
+  }
+}
+
+static void pending_unlock(void) {
+  atomic_flag_clear_explicit(&g_pending_lock, memory_order_release);
+}
+
+// loader.read(path) -> { handle, size } | undefined (文件不存在)
 static JSValue js_loader_read(JSContext *ctx, JSValueConst this_val,
                               int argc, JSValueConst *argv) {
   if (argc < 1) {
@@ -33,79 +55,90 @@ static JSValue js_loader_read(JSContext *ctx, JSValueConst this_val,
   const char *fpath = platform_path_resolve(path, path_buf, sizeof(path_buf));
 
   FILE *f = fopen(fpath, "rb");
+  JS_FreeCString(ctx, path);
   if (!f) {
-    JS_FreeCString(ctx, path);
     return JS_UNDEFINED;
   }
 
   fseek(f, 0, SEEK_END);
-  size_t file_size = ftell(f);
+  long file_size = ftell(f);
   fseek(f, 0, SEEK_SET);
+  if (file_size < 0) {
+    fclose(f);
+    return JS_ThrowInternalError(ctx, "loader.read: ftell failed");
+  }
 
-  if (file_size + 1 > g_capacity) {
-    size_t new_cap = file_size + 1;
-    if (new_cap < 1024 * 1024) new_cap = 1024 * 1024;
-    char *new_buf = realloc(g_buffer, new_cap);
-    if (!new_buf) {
-      fclose(f);
-      JS_FreeCString(ctx, path);
+  char *data = malloc((size_t)file_size + 1);
+  if (!data) {
+    fclose(f);
+    return JS_ThrowOutOfMemory(ctx);
+  }
+
+  size_t read_size = fread(data, 1, (size_t)file_size, f);
+  fclose(f);
+  if (read_size != (size_t)file_size) {
+    free(data);
+    return JS_ThrowInternalError(ctx, "loader.read: read failed");
+  }
+  data[read_size] = '\0';
+
+  pending_lock();
+  if (g_pending_count == g_pending_capacity) {
+    size_t new_cap = g_pending_capacity ? g_pending_capacity * 2 : 16;
+    Pending_Read *grown = realloc(g_pending, new_cap * sizeof(Pending_Read));
+    if (!grown) {
+      pending_unlock();
+      free(data);
       return JS_ThrowOutOfMemory(ctx);
     }
-    g_buffer = new_buf;
-    g_capacity = new_cap;
+    g_pending = grown;
+    g_pending_capacity = new_cap;
   }
-
-  size_t read_size = fread(g_buffer, 1, file_size, f);
-  fclose(f);
-  JS_FreeCString(ctx, path);
-
-  if (read_size != file_size) {
-    return JS_ThrowInternalError(ctx, "read failed");
-  }
-
-  g_buffer[read_size] = '\0';
-  g_size = read_size;
+  uint64_t handle = g_next_handle++;
+  g_pending[g_pending_count++] = (Pending_Read){handle, data, read_size};
+  pending_unlock();
 
   JSValue obj = JS_NewObject(ctx);
-  JS_SetPropertyStr(ctx, obj, "__ptr", JS_NewInt64(ctx, (int64_t)(intptr_t)g_buffer));
-  JS_SetPropertyStr(ctx, obj, "size", JS_NewInt64(ctx, (int64_t)g_size));
+  JS_SetPropertyStr(ctx, obj, "handle", JS_NewInt64(ctx, (int64_t)handle));
+  JS_SetPropertyStr(ctx, obj, "size", JS_NewInt64(ctx, (int64_t)read_size));
   return obj;
 }
 
-static JSValue js_loader_get_string(JSContext *ctx, JSValueConst this_val,
-                                    int argc, JSValueConst *argv) {
-  if (argc < 2) {
-    return JS_ThrowTypeError(ctx, "loader.get_string requires (__ptr, size)");
+// loader.take_string(handle) -> string; 取走即释放, 句柄只能用一次
+static JSValue js_loader_take_string(JSContext *ctx, JSValueConst this_val,
+                                     int argc, JSValueConst *argv) {
+  if (argc < 1) {
+    return JS_ThrowTypeError(ctx, "loader.take_string requires (handle)");
   }
 
-  int64_t ptr;
-  if (JS_ToInt64(ctx, &ptr, argv[0]) < 0) return JS_EXCEPTION;
+  double requested;
+  if (JS_ToFloat64(ctx, &requested, argv[0]) < 0) return JS_EXCEPTION;
 
-  int64_t size;
-  if (JS_ToInt64(ctx, &size, argv[1]) < 0) return JS_EXCEPTION;
-
-  if (ptr == 0 || size <= 0) {
-    return JS_UNDEFINED;
+  Pending_Read taken = {0};
+  // Handles are issued from 1 upwards; 2^53 bounds the exactly representable integers.
+  if (requested >= 1.0 && requested < 9007199254740992.0 &&
+      requested == (double)(uint64_t)requested) {
+    uint64_t handle = (uint64_t)requested;
+    pending_lock();
+    for (size_t i = 0; i < g_pending_count; i++) {
+      if (g_pending[i].handle == handle) {
+        taken = g_pending[i];
+        g_pending[i] = g_pending[--g_pending_count];
+        break;
+      }
+    }
+    pending_unlock();
   }
 
-  const char *data = (const char *)(intptr_t)ptr;
-  return JS_NewStringLen(ctx, data, (size_t)size);
-}
-
-static JSValue js_loader_free(JSContext *ctx, JSValueConst this_val,
-                              int argc, JSValueConst *argv) {
-  if (g_buffer) {
-    free(g_buffer);
-    g_buffer = NULL;
-    g_size = 0;
-    g_capacity = 0;
+  if (!taken.data) {
+    return JS_ThrowInternalError(
+        ctx, "loader.take_string: handle %.17g is unknown or already collected",
+        requested);
   }
-  return JS_UNDEFINED;
-}
 
-static JSValue js_loader_get_size(JSContext *ctx, JSValueConst this_val,
-                                  int argc, JSValueConst *argv) {
-  return JS_NewInt64(ctx, (int64_t)g_size);
+  JSValue result = JS_NewStringLen(ctx, taken.data, taken.size);
+  free(taken.data);
+  return result;
 }
 
 static JSValue js_loader_read_string(JSContext *ctx, JSValueConst this_val,
@@ -375,12 +408,8 @@ int js_init_loader_module(JSContext *ctx) {
 
   JS_SetPropertyStr(ctx, loader, "read",
                     JS_NewCFunction(ctx, js_loader_read, "read", 1));
-  JS_SetPropertyStr(ctx, loader, "get_string",
-                    JS_NewCFunction(ctx, js_loader_get_string, "get_string", 2));
-  JS_SetPropertyStr(ctx, loader, "free",
-                    JS_NewCFunction(ctx, js_loader_free, "free", 0));
-  JS_SetPropertyStr(ctx, loader, "get_size",
-                    JS_NewCFunction(ctx, js_loader_get_size, "get_size", 0));
+  JS_SetPropertyStr(ctx, loader, "take_string",
+                    JS_NewCFunction(ctx, js_loader_take_string, "take_string", 1));
   JS_SetPropertyStr(ctx, loader, "read_string",
                     JS_NewCFunction(ctx, js_loader_read_string, "read_string", 1));
   JS_SetPropertyStr(ctx, loader, "readdir",

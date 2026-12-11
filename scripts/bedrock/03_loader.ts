@@ -21,14 +21,8 @@
 // 消费者注册的文件处理器收到解析后的 JSON；引擎不认识文件内容，形状由消费者按文件校验
 type EngineLoaderHandler = (data: unknown) => void;
 
-function loadJSONFromPtr(ptr_info: { __ptr?: number } | null | undefined) {
-  if (!ptr_info || !ptr_info.__ptr) {
-    return null;
-  }
-  const size = loader.get_size();
-  const str = loader.get_string(ptr_info.__ptr, size);
-  return JSON.parse(String(str));  // JSON.parse 本就对实参 ToString；显式写出以匹配 get_string 可返回 undefined 的签名
-}
+// 加载服务每读一个文件发来一个一次性句柄；缺失的文件发来空对象
+type EngineLoadedFile = { handle?: number; size?: number };
 
 let loadState = {
   basePath: "",
@@ -57,10 +51,10 @@ globalThis.Loader = {
   basePath: function() { return loadState.basePath; },
 };
 
-G.loader_onFileLoaded = function (msg: { __ptr?: number } | null | undefined) {
-  if (msg && msg.__ptr) {
+G.loader_onFileLoaded = function (msg: EngineLoadedFile | null | undefined) {
+  if (msg && msg.handle) {
     try {
-      const data = loadJSONFromPtr(msg);
+      const data = JSON.parse(loader.take_string(msg.handle));
       const file = loadState.files[loadState.fileIndex];
       if (file && file.handler && data) {
         file.handler(data);
@@ -100,7 +94,10 @@ function* LoaderRoutine(basePath: string, onCompleteCallback: (() => void) | nul
 
     const traceFrame = (globalThis.RealTime?.frameCount ?? -1);
     jtask.log("[loader] Requesting: " + file.path + " at frame " + traceFrame);
-    jtask.send(loader_id, "load_for_game", { path: file.path });
+    // A message send suspends the calling coroutine, which cannot happen across this generator's frame.
+    jtask.fork(function () {
+      jtask.send(loader_id, "load_for_game", { path: file.path });
+    });
 
     const startTime = RealTime.realtimeSinceStartupUs();
 

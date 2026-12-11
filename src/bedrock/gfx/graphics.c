@@ -68,6 +68,17 @@ static struct {
   int inst_pack_used;
 } g_graphics = {0};
 
+// 帧内队列满即终止: 丢弃请求会让画面缺内容, 而日志只在开头留下几行。
+// 上限不够用时调大上限, 不丢弃。
+static void graphics_queue_full_fatal(const char *queue, int limit, int used,
+                                      int requested) {
+  fprintf(stderr,
+          "[FATAL] [graphics] %s is full: limit=%d used=%d requested=%d "
+          "(frame %d)\n",
+          queue, limit, used, requested, g_graphics_frame_counter);
+  exit(1);
+}
+
 void graphics_init(void) {
   if (g_graphics.initialized)
     return;
@@ -140,13 +151,8 @@ void graphics_draw_mesh(Mesh *mesh, const Matrix4 transform, Material *material,
   }
 
   if (g_graphics.mesh_queue_count >= MAX_MESH_QUEUE) {
-    static int s_overflow_log = 0;
-    if (s_overflow_log < 5) {
-      s_overflow_log++;
-      fprintf(stderr, "[graphics] QUEUE OVERFLOW! count=%d max=%d\n",
-              g_graphics.mesh_queue_count, MAX_MESH_QUEUE);
-    }
-    return;
+    graphics_queue_full_fatal("mesh draw queue (MAX_MESH_QUEUE)", MAX_MESH_QUEUE,
+                              g_graphics.mesh_queue_count, 1);
   }
 
   extern Draw_Frame draw_frame;
@@ -256,30 +262,17 @@ void graphics_draw_mesh_instanced(Mesh *mesh, Material *material,
   if (!mesh || !material || count <= 0)
     return;
   if (g_graphics.instanced_queue_count >= MAX_INSTANCED_QUEUE) {
-    // 队列满禁止静默丢弃 (整批实例不画 = 排序流尾段消失), 限频报错可见
-    static int s_queue_overflow_log = 0;
-    if (s_queue_overflow_log < 5) {
-      s_queue_overflow_log++;
-      fprintf(stderr, "[graphics] instanced queue overflow: %d requests dropped batch of %d\n",
-              g_graphics.instanced_queue_count, count);
-    }
-    return;
+    graphics_queue_full_fatal("instanced draw request queue (MAX_INSTANCED_QUEUE)",
+                              MAX_INSTANCED_QUEUE,
+                              g_graphics.instanced_queue_count, 1);
   }
 
-  // 打包池余量截断 (总量 = GPU instance buffer 容量)
-  int room = (MAX_INSTANCE_BATCH * (int)INSTANCE_STRIDE_BYTES -
-              g_graphics.inst_pack_used) / (int)INSTANCE_STRIDE_BYTES;
-  if (count > room) {
-    static int s_pack_overflow_log = 0;
-    if (s_pack_overflow_log < 5) {
-      s_pack_overflow_log++;
-      fprintf(stderr, "[graphics] instance pack overflow: want %d room %d\n",
-              count, room);
-    }
-    count = room;
+  // 打包池总量 = GPU instance buffer 容量
+  int packed = g_graphics.inst_pack_used / (int)INSTANCE_STRIDE_BYTES;
+  if (count > MAX_INSTANCE_BATCH - packed) {
+    graphics_queue_full_fatal("instance data pool (MAX_INSTANCE_BATCH)",
+                              MAX_INSTANCE_BATCH, packed, count);
   }
-  if (count <= 0)
-    return;
 
   extern Draw_Frame draw_frame;
   Matrix4 view, vp;
