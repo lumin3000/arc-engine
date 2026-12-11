@@ -4,7 +4,7 @@
 // Convenience registrars that wire the engine's built-in JS bindings
 // into a given JSContext. bedrock/ never #includes any bindings/ header;
 // instead the consumer passes these function pointers via Engine_Config
-// so the engine-boundary rule in the engine's CLAUDE.md §"引擎边界规则"
+// so the engine-boundary rule in the engine's README.md §"引擎边界"
 // holds.
 //
 // IMPORTANT CTX SEMANTICS: jtask weak-links js_init_message_module and

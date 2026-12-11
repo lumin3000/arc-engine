@@ -3,7 +3,7 @@
 // multiplies). Games that need extra branches (e.g. extra texture
 // branches, post effects) supply their own user_fragment.glsl via
 // consumer-side build rules that place the game copy into the shader
-// build directory before invoking sokol-shdc. See the engine's CLAUDE.md §3.
+// build directory before invoking sokol-shdc. See the engine's README.md §"引擎边界", item 3.
 //
 // Contract inherited from shader_core.glsl:
 //   - uniforms:  Shader_Data (bg_repeat_tex0_atlas_uv, batch_props,
