@@ -42,12 +42,18 @@ git submodule add git@github.com:lumin3000/arc-engine.git external/arc-engine
 
 ## 测试项目
 
-`testbed/` 下每个子目录是一个只选部分模块的最小使用方，自己退出并用退出码报告成败；`testbed/catalog.json` 登记它们测什么、要不要窗口、大约多久。
+`testbed/` 下每个子目录是一个只选部分模块的最小使用方，自己退出并用退出码报告成败；`testbed/catalog.json` 登记它们测什么、要不要窗口、属于哪一档（`tier`：quick、slow、sanitizer）和时间预算（`budget_seconds`）。
 
 ```bash
-SOKOL_SHDC=/path/to/sokol-shdc testbed/run_all.sh                  # 全部
-SOKOL_SHDC=/path/to/sokol-shdc testbed/run_all.sh --headless-only  # 不开窗口的
+testbed/run_all.sh --quick --since <上一个提交>   # 每次提交前：只跑快档，约半分钟
+testbed/run_all.sh                               # 快档加慢档（出图的要窗口）
+testbed/run_all.sh --all                         # 打标签前：再加检查器变体，线程检查器约 12 分钟
+testbed/run_all.sh --headless-only               # 可与上面任一种合用，去掉要窗口的
 ```
+
+- `--since <提交>`：工作区相对该提交改动了某个检查器条目 `watch` 清单里的路径（未提交的改动和子模块里的变化都算），就把那个条目加进来；没碰到则打印一行跳过。新增跨线程代码的人负责把路径加进 `watch`。
+- 每个条目跑完打印实际秒数，超过预算 1.5 倍按失败处理，提示里会说明是超时不是测试失败。
+- 着色器生成需要 `sokol-shdc`，不在 PATH 上时在命令前加 `SOKOL_SHDC=/path/to/sokol-shdc`。
 
 引擎仓不带 `sokol-shdc`。它在 PATH 上时可以不写 `SOKOL_SHDC=`；从干净状态构建而两者都没有时，着色器生成这一步会失败。
 

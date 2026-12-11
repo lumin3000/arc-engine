@@ -112,7 +112,7 @@ JTASK_WATCH_SRCS := $(wildcard $(ENGINE_EXT)/jtask/src/*.c) \
                     $(wildcard $(ENGINE_EXT)/jtask/src/*.h) \
                     $(wildcard $(ENGINE_EXT)/jtask/compat/*.c)
 
-.PHONY: all jtask bundle workdir run-variant test clean
+.PHONY: all jtask bundle workdir run-variant test test-quick test-sanitizers clean
 
 all: $(TARGET) $(BUNDLE) workdir
 
@@ -199,9 +199,14 @@ run-variant: all
 	@cd $(WORKDIR) && MallocScribble=1 MallocPreScribble=1 MallocGuardEdges=1 ARC_HEADLESS_HZ=1000 ../service_messages $${RUN_MODE:+--mode $$RUN_MODE} > ../../logs/run_$(VARIANT_DIR).log 2>&1
 	@python3 -c 'import pathlib; t = pathlib.Path("$(LOG_DIR)/run_$(VARIANT_DIR).log").read_text("utf-8", errors="replace"); assert "[service-messages] ALL CHECKS PASSED" in t, f"missing PASS marker in run_$(VARIANT_DIR).log:\n{t}"; assert "ThreadSanitizer:" not in t and "AddressSanitizer:" not in t and "runtime error:" not in t, f"sanitizer error in run_$(VARIANT_DIR).log:\n{t}"'
 
-test:
+test: test-quick test-sanitizers
+
+test-quick:
 	@mkdir -p $(LOG_DIR)
 	@$(MAKE) -j8 --no-print-directory SANITIZE=none run-variant
+
+test-sanitizers:
+	@mkdir -p $(LOG_DIR)
 	@$(MAKE) -j8 --no-print-directory SANITIZE=ubsan run-variant
 	@$(MAKE) -j8 --no-print-directory SANITIZE=address all
 	@$(MAKE) -j8 --no-print-directory SANITIZE=thread all
@@ -215,7 +220,7 @@ test:
 	    echo "[service-messages] NOTE: host OS kernel cannot initialize $$san shadow memory on empty main() (compiled build/$$san target verified; runtime skipped on this kernel)"; \
 	  fi; \
 	done
-	@echo "[service-messages] ALL EXECUTABLE VARIANTS PASSED"
+	@echo "[service-messages] ALL EXECUTABLE SANITIZER VARIANTS PASSED"
 
 clean:
 	rm -rf $(ROOT_BUILD)
