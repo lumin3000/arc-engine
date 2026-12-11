@@ -3,6 +3,8 @@
 //     few hundred single mesh draws, while the host animates and draws one ozz skinned actor.
 //     Checks, from the engine's own per-frame counters, that every request was drawn, and that
 //     the actor's pose advances.
+//   shot / shot-alt (window host only): the scene mode, with the actor's pose held at a fixed
+//     time and one screenshot saved to shot_<mode>.png. The two modes differ only in the pose.
 //   overflow-mesh / overflow-instanced / overflow-instances (F5): submit one request more than
 //     a per-frame draw queue holds. The process must stop there and name the queue and limit.
 
@@ -28,6 +30,11 @@ declare const graphics: {
 
 declare const skinnedActor: {
   status(): { indices: number; updates: number; draws: number; joint: [number, number, number] };
+  hold(seconds: number): void;
+};
+
+declare const testHost: {
+  screenshot(path: string): void;
 };
 
 const MESH_QUEUE_LIMIT = 16384;
@@ -40,10 +47,15 @@ const SINGLE_MESH_DRAWS = 300;
 const TARGET_FRAMES = 90;
 const POSE_FRAME_A = 10;
 const POSE_FRAME_B = 40;
+// Both after POSE_FRAME_B, so the pose check still sees the animation advance.
+const SHOT_HOLD_FRAME = 50;
+const SHOT_FRAME = 70;
+const SHOT_POSE_SECONDS: Record<string, number> = { shot: 0.5, "shot-alt": 0.9 };
 const NO_TEXTURE = -1;
 
 let cubeMesh = -1;
 let quadMesh = -1;
+let tileMesh = -1;
 let batchTransforms: Float32Array[] = [];
 let batchColors: Float32Array[] = [];
 let startupFinished = false;
@@ -68,6 +80,21 @@ function createCubeMesh(): number {
     1, 3, 5, 3, 7, 5, // x = +0.5
   ]);
   return graphics.create_mesh(positions, colors, null, indices, 0);
+}
+
+// A vertex-coloured floor tile for the single mesh draws: the engine's unit quad is textured
+// and shows nothing without a texture.
+function createTileMesh(): number {
+  const h = 0.4;
+  const positions = new Float32Array([-h, 0, -h, -h, 0, h, h, 0, h, h, 0, -h]);
+  const colors = new Float32Array([
+    0.85, 0.75, 0.45, 1,
+    0.55, 0.5, 0.35, 1,
+    0.85, 0.75, 0.45, 1,
+    0.95, 0.9, 0.7, 1,
+  ]);
+  // Same winding as the engine's unit quad (faces +y).
+  return graphics.create_mesh(positions, colors, null, new Int32Array([0, 3, 2, 0, 2, 1]), 0);
 }
 
 function buildInstanceBatch(batch: number, count: number): [Float32Array, Float32Array] {
@@ -100,7 +127,7 @@ function drawScene(): void {
     graphics.draw_mesh_instanced(cubeMesh, NO_TEXTURE, 0, batchTransforms[b], batchColors[b], INSTANCES_PER_BATCH);
   }
   for (let i = 0; i < SINGLE_MESH_DRAWS; i++) {
-    graphics.draw_mesh_at(quadMesh, (i % 20) - 10, 0, Math.floor(i / 20) - 7, NO_TEXTURE, 0);
+    graphics.draw_mesh_at(tileMesh, (i % 20) - 10, -0.2, Math.floor(i / 20) - 7, NO_TEXTURE, 0);
   }
 }
 
@@ -130,6 +157,11 @@ function checkScene(): void {
       return;
     }
     jtask.log(`[mesh-anim] skinned actor joint moved ${moved.toFixed(4)} units over ${POSE_FRAME_B - POSE_FRAME_A} frames`);
+  }
+  const shotPose = SHOT_POSE_SECONDS[globalThis.__RUN_MODE__];
+  if (shotPose !== undefined) {
+    if (frame === SHOT_HOLD_FRAME) skinnedActor.hold(shotPose);
+    if (frame === SHOT_FRAME) testHost.screenshot(`shot_${globalThis.__RUN_MODE__}.png`);
   }
   if (frame === TARGET_FRAMES) {
     finished = true;
@@ -185,10 +217,11 @@ FrameStageCallbacks.register(
       // Mesh buffers are GPU resources: they can only be created on the thread that renders.
       cubeMesh = createCubeMesh();
       quadMesh = graphics.create_quad_mesh();
+      tileMesh = createTileMesh();
     }
     coord.push_world_space();
     const mode = globalThis.__RUN_MODE__ || "scene";
-    if (mode === "scene") {
+    if (mode === "scene" || mode in SHOT_POSE_SECONDS) {
       if (frame >= 3) checkScene();
       if (!finished) drawScene();
     } else if (frame === 3) {

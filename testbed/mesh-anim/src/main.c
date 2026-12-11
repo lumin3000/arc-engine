@@ -7,6 +7,10 @@
 #include "bindings/engine_bindings.h"
 #include "bindings/graphics_bindings.h"
 #include "bindings/loader_buffer.h"
+#ifndef ARC_HEADLESS
+#include "bedrock/screenshot.h"
+#endif
+#include <stdatomic.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -18,8 +22,15 @@
 
 #define ACTOR_DIR "external/ozz-animation/media/bin/"
 #define ACTOR_PROBE_JOINT "LeftFoot"
+#define ACTOR_SCALE 2.5f
+#define ACTOR_X 7.0f
+#define ACTOR_Z 0.0f
 // Fixed step, so the pose at a given frame number is the same on every run.
 #define ACTOR_SECONDS_PER_FRAME (1.0 / 60.0)
+
+// Negative: the animation advances by the fixed step. Otherwise the pose stays at this time,
+// so a screenshot shows the same pose whichever rendered frame it is taken from.
+static _Atomic double g_actor_hold_seconds = -1.0;
 
 static struct {
   ozz_instance_t *instance;
@@ -61,6 +72,10 @@ static void actor_release(void) {
 }
 
 static void actor_setup(void) {
+  // A tilted view of a 3D scene: the eye orbits the origin and the nearer surface wins.
+  camera_set_orbit(camera_get_main(), 40.0f);
+  camera_set_depth_near_wins(camera_get_main(), true);
+
   ozz_setup(&(ozz_desc_t){.max_palette_joints = 64, .max_instances = 1});
   g_actor.instance = ozz_create_instance(0);
   atexit(actor_release);
@@ -88,10 +103,11 @@ static void actor_setup(void) {
   });
 
   // One instance: rows of a transposed 4x3 model matrix, then the joint texture row.
+  // Scaled up and placed beside the instanced block, so a screenshot shows it whole.
   const float instance[16] = {
-      1, 0, 0, 0,
-      0, 1, 0, 0,
-      0, 0, 1, 0,
+      ACTOR_SCALE, 0, 0, ACTOR_X,
+      0, ACTOR_SCALE, 0, 0,
+      0, 0, ACTOR_SCALE, ACTOR_Z,
       0, 0, 0, 0,
   };
   g_actor.instance_buffer = sg_make_buffer(&(sg_buffer_desc){.data = SG_RANGE(instance)});
@@ -132,7 +148,12 @@ static void actor_setup(void) {
 
 // Runs once per rendered frame: the joint texture accepts one upload per frame.
 static void actor_update(void) {
-  g_actor.seconds += ACTOR_SECONDS_PER_FRAME;
+  double hold = atomic_load(&g_actor_hold_seconds);
+  if (hold >= 0.0) {
+    g_actor.seconds = hold;
+  } else {
+    g_actor.seconds += ACTOR_SECONDS_PER_FRAME;
+  }
   ozz_update_instance(g_actor.instance, g_actor.seconds);
   ozz_update_joint_texture();
   g_actor.updates++;
@@ -181,6 +202,38 @@ static JSValue js_actor_status(JSContext *ctx, JSValueConst this_val, int argc,
   return obj;
 }
 
+static JSValue js_actor_hold(JSContext *ctx, JSValueConst this_val, int argc,
+                             JSValueConst *argv) {
+  (void)this_val;
+  double seconds;
+  if (argc < 1 || JS_ToFloat64(ctx, &seconds, argv[0])) {
+    return JS_ThrowTypeError(ctx, "skinnedActor.hold: seconds required");
+  }
+  if (!(seconds >= 0.0)) {
+    return JS_ThrowRangeError(ctx, "skinnedActor.hold: seconds must be >= 0");
+  }
+  atomic_store(&g_actor_hold_seconds, seconds);
+  return JS_UNDEFINED;
+}
+
+// Saves the next rendered frame as a PNG. Only a host with a window has pixels.
+static JSValue js_host_screenshot(JSContext *ctx, JSValueConst this_val, int argc,
+                                  JSValueConst *argv) {
+  (void)this_val;
+#ifdef ARC_HEADLESS
+  (void)argc;
+  (void)argv;
+  return JS_ThrowInternalError(ctx, "testHost.screenshot: headless host has no image");
+#else
+  const char *path = argc >= 1 ? JS_ToCString(ctx, argv[0]) : NULL;
+  if (!path) return JS_ThrowTypeError(ctx, "testHost.screenshot: path required");
+  int rejected = screenshot_request(path);
+  JS_FreeCString(ctx, path);
+  if (rejected) return JS_ThrowInternalError(ctx, "testHost.screenshot: path rejected");
+  return JS_UNDEFINED;
+#endif
+}
+
 static void mesh_anim_register_bindings(JSContext *js_ctx) {
   js_init_loader_module(js_ctx);
   js_init_diag_module(js_ctx);
@@ -191,7 +244,13 @@ static void mesh_anim_register_bindings(JSContext *js_ctx) {
   JSValue actor = JS_NewObject(js_ctx);
   JS_SetPropertyStr(js_ctx, actor, "status",
                     JS_NewCFunction(js_ctx, js_actor_status, "status", 0));
+  JS_SetPropertyStr(js_ctx, actor, "hold",
+                    JS_NewCFunction(js_ctx, js_actor_hold, "hold", 1));
   JS_SetPropertyStr(js_ctx, global, "skinnedActor", actor);
+  JSValue host = JS_NewObject(js_ctx);
+  JS_SetPropertyStr(js_ctx, host, "screenshot",
+                    JS_NewCFunction(js_ctx, js_host_screenshot, "screenshot", 1));
+  JS_SetPropertyStr(js_ctx, global, "testHost", host);
   JS_FreeValue(js_ctx, global);
 }
 
@@ -201,6 +260,8 @@ int main(int argc, char *argv[]) {
       .window_w = 640,
       .window_h = 360,
       .default_run_mode = "scene",
+      .camera_initial_rot = {35.0f, 45.0f, 0.0f},
+      .base_ortho_size = 16.0f,
       .disable_default_camera_controls = true,
       .on_render_ready = actor_setup,
       .on_pre_pass_render = actor_update,

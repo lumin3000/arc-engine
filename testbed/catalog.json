@@ -24,6 +24,15 @@
       "windowed": false,
       "estimated_seconds": 5,
       "description": "6,000 instanced meshes plus 300 mesh draws per frame and one ozz skinned actor on the dummy graphics backend (draw counts and pose checked, no pixels), and fatal exit when the mesh queue (16,384), instanced request queue (1,024), or instance pool (8,192) is exceeded"
+    },
+    {
+      "name": "mesh-anim-shot",
+      "dir": "mesh-anim",
+      "target": "test-shot",
+      "modules": ["core", "gfx", "anim"],
+      "windowed": true,
+      "estimated_seconds": 2,
+      "description": "The mesh-anim scene in a 640x360 Metal window with the actor's pose held: the screenshot must match expected/macos/scene.png, and a different pose must not"
     }
   ]
 }

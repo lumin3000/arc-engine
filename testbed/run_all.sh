@@ -24,7 +24,7 @@ headless_only = sys.argv[2] == "1"
 for p in catalog.get("projects", []):
     if headless_only and p.get("windowed", False):
         continue
-    print(f"{p['name']}\t{p['dir']}")
+    print(f"{p['name']}\t{p['dir']}\t{p.get('target', 'test')}")
 PY
 )
 
@@ -32,12 +32,12 @@ pass_count=0
 fail_count=0
 failed_names=()
 
-while IFS=$'\t' read -r name rel_dir; do
+while IFS=$'\t' read -r name rel_dir target; do
   [ -z "$name" ] && continue
   proj_dir="$TESTBED_DIR/$rel_dir"
   log_file="$LOG_DIR/${name}.log"
   echo "=== [testbed] running $name (log: $log_file) ==="
-  if make -C "$proj_dir" test < /dev/null 2>&1 | tee "$log_file"; then
+  if make -C "$proj_dir" "$target" < /dev/null 2>&1 | tee "$log_file"; then
     echo "=== [testbed] PASS: $name ==="
     pass_count=$((pass_count + 1))
   else
