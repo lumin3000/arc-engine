@@ -31,6 +31,9 @@ static struct stdin_queue g_queue = {0};
 static pthread_t g_stdin_thread;
 static atomic_int g_running = 0;
 static atomic_int g_initialized = 0;
+// 1 while the reader thread still has to be joined; whoever clears it (the
+// thread at end of input, or shutdown) is the one that releases the thread.
+static atomic_int g_joinable = 0;
 
 static int queue_push(const char *line) {
     int tail = atomic_load(&g_queue.tail);
@@ -81,7 +84,13 @@ static void *stdin_reader_thread(void *arg) {
         }
 
         if (fgets(line, sizeof(line), stdin) == NULL) {
-
+            // End of input: nothing will be read again, and a process that
+            // leaves through exit() never reaches stdin_reader_shutdown, so
+            // release the thread here unless shutdown already claimed the join.
+            int joinable = 1;
+            if (atomic_compare_exchange_strong(&g_joinable, &joinable, 0)) {
+                pthread_detach(pthread_self());
+            }
             break;
         }
 
@@ -110,10 +119,12 @@ int stdin_reader_init(void) {
     }
 
     atomic_store(&g_running, 1);
+    atomic_store(&g_joinable, 1);
 
     if (pthread_create(&g_stdin_thread, NULL, stdin_reader_thread, NULL) != 0) {
         fprintf(stderr, "[stdin_reader] Failed to create thread\n");
         atomic_store(&g_running, 0);
+        atomic_store(&g_joinable, 0);
         return -1;
     }
 
@@ -128,7 +139,10 @@ void stdin_reader_shutdown(void) {
     }
 
     atomic_store(&g_running, 0);
-    pthread_join(g_stdin_thread, NULL);
+    int joinable = 1;
+    if (atomic_compare_exchange_strong(&g_joinable, &joinable, 0)) {
+        pthread_join(g_stdin_thread, NULL);
+    }
     atomic_store(&g_initialized, 0);
 }
 

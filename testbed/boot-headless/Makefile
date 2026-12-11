@@ -197,8 +197,8 @@ test: all
 	@python3 -c 'import pathlib; t = pathlib.Path("$(BUILD_DIR)/logs/run_fail.log").read_text("utf-8", errors="replace"); assert "intentional startup failure test" in t, f"missing failure message in run_fail.log:\n{t}"'
 	@echo "[boot-headless] 5/6 verifying ~5s timeout interrupt and non-zero exit on infinite-loop service (--mode timeout, F4)..."
 	@python3 -c 'import os, pathlib, subprocess, time; t0 = time.monotonic(); r = subprocess.run(["../boot_headless", "--mode", "timeout"], cwd="$(WORKDIR)", env=dict(os.environ, ARC_HEADLESS_HZ="120"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=15); dt = time.monotonic() - t0; pathlib.Path("$(BUILD_DIR)/logs/run_timeout.log").write_text(r.stdout, "utf-8"); print(f"[boot-headless] --mode timeout exited rc={r.returncode} in {dt:.2f}s"); assert r.returncode != 0, f"expected non-zero exit on timeout, got {r.returncode}\n{r.stdout}"; assert 4.0 <= dt <= 12.0, f"expected ~5s timeout duration, got {dt:.2f}s\n{r.stdout}"; assert "[TIMEOUT]" in r.stdout, f"missing [TIMEOUT] in run_timeout.log:\n{r.stdout}"'
-	@echo "[boot-headless] 6/6 checking bedrock header isolation (F7)..."
-	@python3 -c 'import pathlib; bad = [f"{p}:{i+1}:{line}" for p in sorted(pathlib.Path("$(ENGINE_SRC)/bedrock").rglob("*")) if p.is_file() for i, line in enumerate(p.read_text("utf-8", errors="replace").splitlines()) if "bindings/" in line]; assert not bad, "bindings/ found in src/bedrock:\n" + "\n".join(bad)'
+	@echo "[boot-headless] 6/6 checking bedrock isolation from the binding layer (F7)..."
+	@python3 ../check_bedrock_isolation.py $(ENGINE_SRC)
 	@echo "[boot-headless] ALL CHECKS PASSED"
 
 clean:
