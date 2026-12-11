@@ -2,6 +2,7 @@
 // A batch owns immutable geometry and a replaceable stream of affine instances.
 #pragma once
 #include "splat.h"
+#include "../../../external/sokol/c/sokol_gfx.h"
 typedef struct Artmesh_Batch Artmesh_Batch;
 typedef struct {
     float position[3];
@@ -26,3 +27,20 @@ void artmesh_draw(const Splat_Mat4 *view, Splat_Vec4 cam, Splat_Vec4 dep,
                   Splat_Vec4 zr, Splat_Vec4 tint);
 // The same geometry into a shadow map: caster depth only.
 void artmesh_cast(const Splat_Mat4 *view, Splat_Vec4 cam, Splat_Vec4 dep, Splat_Vec4 zr, bool dynamic, Splat_Vec4 bounds);
+
+// A picture of art meshes on their own, outside the world: drawn into a colour image of the
+// caller's with the plain art mesh program (the one the world uses when the lighting pass is
+// off). Render thread; artmesh_picture_draw runs outside any pass.
+typedef struct Artmesh_Picture Artmesh_Picture;
+// `colour` stays the caller's: an RGBA8 image of this size usable as a colour attachment, one
+// sample a pixel. The picture adds the depth it needs.
+Artmesh_Picture *artmesh_picture_create(sg_image colour, int width, int height);
+// The albedo for vertices splat_user.glsl gives a UV (RGBA, copied); white until it is set.
+void artmesh_picture_albedo(Artmesh_Picture *picture, const uint8_t *rgba, int width, int height);
+// Replaces what the picture shows: one triangle list in `parts` consecutive runs, run i being
+// counts[i] vertices (0 = none) drawn with instances[i].
+void artmesh_picture_meshes(Artmesh_Picture *picture, const Artmesh_Vertex *vertices, const int *counts,
+                            const Artmesh_Instance *instances, int parts);
+// Clears the image to transparent and draws the meshes under this camera (as artmesh_draw).
+void artmesh_picture_draw(Artmesh_Picture *picture, const Splat_Mat4 *view, Splat_Vec4 cam, Splat_Vec4 dep, Splat_Vec4 zr);
+void artmesh_picture_destroy(Artmesh_Picture *picture);

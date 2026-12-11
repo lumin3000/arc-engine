@@ -119,3 +119,13 @@ the header used by these builds and has not received this local extension.
 
 `Splat_View` 的 `sky_phase`、`night`、`sky_tint` 仍由引擎解释：太阳在一天里的位置、夜间向天色靠拢的程度、天色。
 
+## 网格画到使用方的离屏图（2026-12-11）
+
+`src/bedrock/splat/artmesh.h` 的 `artmesh_picture_*`：把一组网格单独画进使用方给的 RGBA8 离屏图，用的是世界里关闭光照合成时的那套网格着色器。使用方只提供颜色图、网格和相机，深度附件、管线、采样器由引擎管。使用方不需要包含引擎生成的 `splat_shader.h`。
+
+- `artmesh_picture_create(colour, width, height)`：颜色图归使用方。
+- `artmesh_picture_albedo`：可选贴图，未设置时为白色。
+- `artmesh_picture_meshes(vertices, counts, instances, parts)`：一条三角形列表分成若干段，第 i 段用第 i 个实例。
+- `artmesh_picture_draw(view, cam, dep, zr)`：清成透明后画一遍，在任何渲染通道之外调用。
+- `artmesh_picture_destroy`。
+
