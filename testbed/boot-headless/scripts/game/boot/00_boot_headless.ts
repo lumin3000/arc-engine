@@ -11,6 +11,12 @@ StartupFlow.registerStartupSteps([
     if (globalThis.__RUN_MODE__ === "fail") {
       throw new Error("[boot-headless] intentional startup failure test");
     }
+    if (globalThis.__RUN_MODE__ === "timeout") {
+      jtask.fork(function () {
+        const [hangAddr] = jtask.spawn("hang_service") as [number];
+        jtask.send(hangAddr, "spin_forever");
+      });
+    }
     startupFinished = true;
     jtask.log("[boot-headless] startup step finished");
   },
@@ -31,7 +37,7 @@ FrameStageCallbacks.register(
             String(mem.malloc_size),
         );
       }
-      if (framesAfterStartup === TARGET_FRAMES) {
+      if (framesAfterStartup === TARGET_FRAMES && globalThis.__RUN_MODE__ !== "timeout") {
         quitIssued = true;
         jtask.log(
           "[boot-headless] PASS frames=" +

@@ -2,9 +2,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { stripTypeScriptTypes } from "node:module";
 
-const [engineScriptsDir, projectScriptsDir, outFile] = process.argv.slice(2);
+const [engineScriptsDir, projectScriptsDir, outFile, servicesOutDir] = process.argv.slice(2);
 if (!engineScriptsDir || !projectScriptsDir || !outFile) {
-  throw new Error("usage: node bundle.mjs <engineScriptsDir> <projectScriptsDir> <outFile>");
+  throw new Error(
+    "usage: node bundle.mjs <engineScriptsDir> <projectScriptsDir> <outFile> [servicesOutDir]",
+  );
 }
 
 // Core-only engine scripts: excludes colony (tick/*, bedrock/05..08) and sprite2d (render/*).
@@ -54,3 +56,16 @@ fs.mkdirSync(path.dirname(outFile), { recursive: true });
 const tmpFile = `${outFile}.tmp.${process.pid}`;
 fs.writeFileSync(tmpFile, chunks.join("\n"), "utf8");
 fs.renameSync(tmpFile, outFile);
+
+if (servicesOutDir) {
+  fs.mkdirSync(servicesOutDir, { recursive: true });
+  for (const rel of ["services/hang_service.ts"]) {
+    const srcPath = path.join(projectScriptsDir, rel);
+    const raw = fs.readFileSync(srcPath, "utf8");
+    const js = stripTypeScriptTypes(raw, { mode: "strip" });
+    const dstPath = path.join(servicesOutDir, path.basename(rel, ".ts") + ".js");
+    const tmpSvc = `${dstPath}.tmp.${process.pid}`;
+    fs.writeFileSync(tmpSvc, `${js}\nreturn createService();\n`, "utf8");
+    fs.renameSync(tmpSvc, dstPath);
+  }
+}

@@ -94,7 +94,15 @@ static int host_flush(void) {
 }
 
 static uint64_t g_js_frame_start_us = 0;
-#define JS_FRAME_TIMEOUT_US 5000000
+#define JS_FRAME_TIMEOUT_US 5000000ULL
+
+static uint64_t effective_js_timeout_us(void) {
+  Arc_Engine_State *st = arc_engine_state();
+  if (st->js_exec_timeout_configured) {
+    return st->js_exec_timeout_us;
+  }
+  return JS_FRAME_TIMEOUT_US;
+}
 
 static uint64_t get_time_us(void) {
   struct timeval tv;
@@ -105,11 +113,12 @@ static uint64_t get_time_us(void) {
 static int js_interrupt_handler(JSRuntime *rt, void *opaque) {
   (void)rt;
   (void)opaque;
-  if (g_js_frame_start_us == 0) return 0;
+  uint64_t budget_us = effective_js_timeout_us();
+  if (g_js_frame_start_us == 0 || budget_us == 0) return 0;
   uint64_t elapsed = get_time_us() - g_js_frame_start_us;
-  if (elapsed > JS_FRAME_TIMEOUT_US) {
-    fprintf(stderr, "\n[TIMEOUT] JS execution exceeded %d ms! Interrupting...\n",
-            (int)(JS_FRAME_TIMEOUT_US / 1000));
+  if (elapsed > budget_us) {
+    fprintf(stderr, "\n[TIMEOUT] JS execution exceeded %llu ms! Interrupting...\n",
+            (unsigned long long)(budget_us / 1000ULL));
     return 1;
   }
   return 0;
@@ -712,6 +721,7 @@ int js_runtime_init(void) {
   }
 
   JS_SetInterruptHandler(g_runtime, js_interrupt_handler, NULL);
+  jtask_set_exec_timeout_us(effective_js_timeout_us());
   JS_SetErrorCallback(arc_js_error_handler);
 
   g_context = JS_NewContext(g_runtime);

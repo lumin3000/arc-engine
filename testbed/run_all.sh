@@ -37,7 +37,7 @@ while IFS=$'\t' read -r name rel_dir; do
   proj_dir="$TESTBED_DIR/$rel_dir"
   log_file="$LOG_DIR/${name}.log"
   echo "=== [testbed] running $name (log: $log_file) ==="
-  if make -C "$proj_dir" test 2>&1 | tee "$log_file"; then
+  if make -C "$proj_dir" test < /dev/null 2>&1 | tee "$log_file"; then
     echo "=== [testbed] PASS: $name ==="
     pass_count=$((pass_count + 1))
   else

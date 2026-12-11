@@ -13,7 +13,7 @@ start({
     external_queue: 256,
   },
   mainthread: -1,
-  service_path: "engine_rt/?.js;bundle/?.js;external/jtask/service/?.js",
+  service_path: "engine_rt/?.js;bundle/?.js;services/?.js;external/jtask/service/?.js",
   bootstrap_path: "external/jtask/jslib/bootstrap.js",
   jslib_path: "external/jtask/jslib/?.js",
   builtin_service_path: "external/jtask/service/?.js",

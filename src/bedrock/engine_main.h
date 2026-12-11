@@ -61,6 +61,11 @@ typedef struct {
     // engine_main.c.
     int frame_cap_fps;
 
+    // Per-resume JavaScript execution timeout budget in milliseconds, enforced
+    // on both the bootstrap runtime and every jtask service runtime.
+    // 0 = engine default (5000 ms); < 0 = disable execution timeout.
+    int js_exec_timeout_ms;
+
     // Optional: override paths for jtask bootstrap and the main JS entry.
     // Useful for consumers that bundle arc-engine as a submodule, where
     // the default "external/jtask/..." is not where jtask actually lives.

@@ -19,6 +19,7 @@ JTASK_BUILD  := $(abspath $(BUILD_DIR)/jtask)
 JTASK_LIB    := $(JTASK_BUILD)/lib/libjtask.a
 TARGET       := $(BUILD_DIR)/boot_headless
 BUNDLE       := $(BUILD_DIR)/game_service.js
+SERVICES_OUT := $(BUILD_DIR)/services
 SOKOL_SHDC   ?= sokol-shdc
 
 CC  := clang
@@ -103,8 +104,12 @@ all: $(TARGET) $(BUNDLE) workdir
 
 jtask: $(JTASK_LIB)
 
-$(JTASK_LIB):
-	@$(MAKE) -C $(ENGINE_EXT)/jtask MODE=checked BUILD_DIR=$(JTASK_BUILD)
+JTASK_WATCH_SRCS := $(wildcard $(ENGINE_EXT)/jtask/src/*.c) \
+                    $(wildcard $(ENGINE_EXT)/jtask/src/*.h) \
+                    $(wildcard $(ENGINE_EXT)/jtask/compat/*.c)
+
+$(JTASK_LIB): $(JTASK_WATCH_SRCS)
+	@$(MAKE) -C $(ENGINE_EXT)/jtask MODE=checked BUILD_DIR=$(JTASK_BUILD) $(JTASK_LIB)
 
 $(GENERATED_SHADER): $(ENGINE_SRC)/shader/shader_core.glsl $(ENGINE_SRC)/shader/user_fragment.glsl $(ENGINE_SRC)/shader/shader_utils.glsl
 	@mkdir -p $(SHADER_STAGE)/bedrock/gfx
@@ -155,6 +160,7 @@ $(TARGET): $(JTASK_LIB) $(OBJECTS)
 bundle: $(BUNDLE)
 
 $(BUNDLE): scripts/bundle.mjs scripts/game/boot/00_boot_headless.ts \
+           scripts/services/hang_service.ts \
            $(ENGINE_ROOT)/scripts/rt/render_service.js \
            $(ENGINE_ROOT)/scripts/bedrock/00_time.ts \
            $(ENGINE_ROOT)/scripts/bedrock/00_types.ts \
@@ -164,7 +170,7 @@ $(BUNDLE): scripts/bundle.mjs scripts/game/boot/00_boot_headless.ts \
            $(ENGINE_ROOT)/scripts/bedrock/03_loader.ts \
            $(ENGINE_ROOT)/scripts/bedrock/99_startup.ts \
            $(ENGINE_ROOT)/scripts/config/00_run_mode.ts
-	@node --no-warnings scripts/bundle.mjs $(ENGINE_ROOT)/scripts scripts $(BUNDLE)
+	@node --no-warnings scripts/bundle.mjs $(ENGINE_ROOT)/scripts scripts $(BUNDLE) $(SERVICES_OUT)
 
 workdir: $(BUNDLE)
 	@mkdir -p $(WORKDIR)/res/fonts
@@ -173,22 +179,25 @@ workdir: $(BUNDLE)
 	@ln -sfn $(abspath $(ENGINE_ROOT)/scripts/rt) $(WORKDIR)/engine_rt
 	@ln -sfn $(abspath scripts) $(WORKDIR)/scripts
 	@ln -sfn $(abspath $(BUILD_DIR)) $(WORKDIR)/bundle
+	@ln -sfn $(abspath $(SERVICES_OUT)) $(WORKDIR)/services
 
 test: all
 	@mkdir -p $(BUILD_DIR)/logs
-	@echo "[boot-headless] 1/5 verifying bundle excludes colony framework and binary excludes graphics_bindings..."
+	@echo "[boot-headless] 1/6 verifying bundle excludes colony framework and binary excludes graphics_bindings..."
 	@python3 -c 'import pathlib, subprocess, sys; b = pathlib.Path("$(BUNDLE)").read_text("utf-8"); assert "TickManager" not in b and "TickScheduler" not in b, "colony symbols leaked into boot-headless bundle"; syms = subprocess.check_output(["nm", "$(TARGET)"], text=True); assert "graphics_upload_queued_file_textures" not in syms, "graphics_bindings leaked into boot-headless binary"'
-	@echo "[boot-headless] 2/5 running 120 frames (normal mode)..."
+	@echo "[boot-headless] 2/6 running 120 frames (normal mode)..."
 	@cd $(WORKDIR) && ARC_HEADLESS_HZ=1000 ../boot_headless > ../logs/run_normal.log 2>&1
 	@python3 -c 'import pathlib; t = pathlib.Path("$(BUILD_DIR)/logs/run_normal.log").read_text("utf-8", errors="replace"); assert "[boot-headless] PASS frames=120" in t, f"missing PASS marker in run_normal.log:\n{t}"'
-	@echo "[boot-headless] 3/5 running 120 frames (verbose -v mode, verifying F6 diag.memoryUsage)..."
+	@echo "[boot-headless] 3/6 running 120 frames (verbose -v mode, verifying F6 diag.memoryUsage)..."
 	@cd $(WORKDIR) && ARC_HEADLESS_HZ=1000 ../boot_headless -v > ../logs/run_verbose.log 2>&1
 	@python3 -c 'import pathlib; t = pathlib.Path("$(BUILD_DIR)/logs/run_verbose.log").read_text("utf-8", errors="replace"); assert "[boot-headless] PASS frames=120" in t, f"missing PASS marker in run_verbose.log:\n{t}"; assert "[RTT] Frame 60 |" in t and "Mem:" in t, f"missing verbose RTT/Mem log in run_verbose.log:\n{t}"; assert "mainthread_run failed" not in t and "SCRIPT_ERROR" not in t, f"unexpected error in run_verbose.log:\n{t}"'
-	@echo "[boot-headless] 4/5 verifying clean non-zero exit on startup error (--mode fail)..."
+	@echo "[boot-headless] 4/6 verifying clean non-zero exit on startup error (--mode fail)..."
 	@set +e; cd $(WORKDIR) && ARC_HEADLESS_HZ=1000 ../boot_headless --mode fail > ../logs/run_fail.log 2>&1; rc=$$?; set -e; \
 	  if [ "$$rc" -eq 0 ]; then echo "expected non-zero exit on --mode fail, got 0" >&2; exit 1; fi
 	@python3 -c 'import pathlib; t = pathlib.Path("$(BUILD_DIR)/logs/run_fail.log").read_text("utf-8", errors="replace"); assert "intentional startup failure test" in t, f"missing failure message in run_fail.log:\n{t}"'
-	@echo "[boot-headless] 5/5 checking bedrock header isolation (F7)..."
+	@echo "[boot-headless] 5/6 verifying ~5s timeout interrupt and non-zero exit on infinite-loop service (--mode timeout, F4)..."
+	@python3 -c 'import os, pathlib, subprocess, time; t0 = time.monotonic(); r = subprocess.run(["../boot_headless", "--mode", "timeout"], cwd="$(WORKDIR)", env=dict(os.environ, ARC_HEADLESS_HZ="120"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=15); dt = time.monotonic() - t0; pathlib.Path("$(BUILD_DIR)/logs/run_timeout.log").write_text(r.stdout, "utf-8"); print(f"[boot-headless] --mode timeout exited rc={r.returncode} in {dt:.2f}s"); assert r.returncode != 0, f"expected non-zero exit on timeout, got {r.returncode}\n{r.stdout}"; assert 4.0 <= dt <= 12.0, f"expected ~5s timeout duration, got {dt:.2f}s\n{r.stdout}"; assert "[TIMEOUT]" in r.stdout, f"missing [TIMEOUT] in run_timeout.log:\n{r.stdout}"'
+	@echo "[boot-headless] 6/6 checking bedrock header isolation (F7)..."
 	@python3 -c 'import pathlib; bad = [f"{p}:{i+1}:{line}" for p in sorted(pathlib.Path("$(ENGINE_SRC)/bedrock").rglob("*")) if p.is_file() for i, line in enumerate(p.read_text("utf-8", errors="replace").splitlines()) if "bindings/" in line]; assert not bad, "bindings/ found in src/bedrock:\n" + "\n".join(bad)'
 	@echo "[boot-headless] ALL CHECKS PASSED"
 

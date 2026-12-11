@@ -224,6 +224,15 @@ static void engine_on_init(void) {
   if (g_cfg.js_main_script_path) {
     js_runtime_set_main_script_path(g_cfg.js_main_script_path);
   }
+  if (g_cfg.js_exec_timeout_ms < 0) {
+    arc_engine_state()->js_exec_timeout_us = 0;
+  } else if (g_cfg.js_exec_timeout_ms > 0) {
+    arc_engine_state()->js_exec_timeout_us =
+        (uint64_t)g_cfg.js_exec_timeout_ms * 1000ULL;
+  } else {
+    arc_engine_state()->js_exec_timeout_us = 5000000ULL;
+  }
+  arc_engine_state()->js_exec_timeout_configured = true;
   // Forward binding registrars to Arc_Engine_State. Must happen BEFORE
   // js_runtime_init() because js_init_message_module consults the
   // singleton as soon as it's called for the bootstrap ctx, and jtask
