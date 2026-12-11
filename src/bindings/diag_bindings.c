@@ -9,6 +9,7 @@
  *   diag.setIssuesOnly(enabled)  - 只显示有问题的对象
  *   diag.clearFilters()          - 清除所有过滤器
  *   diag.getStats()              - 获取统计信息
+ *   diag.memoryUsage()           - 获取当前 JS 运行时堆占用
  */
 
 #include "quickjs.h"
@@ -213,6 +214,24 @@ static JSValue js_diag_rq_bands(JSContext *ctx, JSValueConst this_val,
   return obj;
 }
 
+// diag.memoryUsage() -> { memory_used_size, malloc_size }
+static JSValue js_diag_memory_usage(JSContext *ctx, JSValueConst this_val,
+                                    int argc, JSValueConst *argv) {
+  (void)this_val;
+  (void)argc;
+  (void)argv;
+
+  JSMemoryUsage mu;
+  JS_ComputeMemoryUsage(JS_GetRuntime(ctx), &mu);
+
+  JSValue obj = JS_NewObject(ctx);
+  JS_SetPropertyStr(ctx, obj, "memory_used_size",
+                    JS_NewFloat64(ctx, (double)mu.memory_used_size));
+  JS_SetPropertyStr(ctx, obj, "malloc_size",
+                    JS_NewFloat64(ctx, (double)mu.malloc_size));
+  return obj;
+}
+
 // ============================================================================
 // stdin 命令处理
 // ============================================================================
@@ -286,6 +305,8 @@ int js_init_diag_module(JSContext *ctx) {
                     JS_NewCFunction(ctx, js_diag_dc_breakdown, "dcBreakdown", 0));
   JS_SetPropertyStr(ctx, obj, "rqBands",
                     JS_NewCFunction(ctx, js_diag_rq_bands, "rqBands", 0));
+  JS_SetPropertyStr(ctx, obj, "memoryUsage",
+                    JS_NewCFunction(ctx, js_diag_memory_usage, "memoryUsage", 0));
 
   JS_SetPropertyStr(ctx, global, "diag", obj);
   JS_FreeValue(ctx, global);

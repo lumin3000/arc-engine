@@ -1,6 +1,7 @@
 
 #include "bedrock/engine_host.h"
 #include "render.h"
+#include "font_manager.h"
 #include <math.h>
 #include "../engine_state.h"
 #include "../../../external/sokol/c/sokol_app.h"
@@ -1065,23 +1066,20 @@ void core_render_frame_end(void) {
 
     g_dc_breakdown.imgui = 0;
 
-    extern struct font_manager *get_global_font_manager(void);
     extern int sdf_text_flush_count(int, int, struct font_manager *);
-    struct font_manager *fm = get_global_font_manager();
+    struct font_manager *fm = font_manager_get_global();
     if (fm) {
       g_dc_breakdown.sdf_text = sdf_text_flush_count(
           (int)lroundf(engine_surface_width() / engine_surface_dpi_scale()),
           (int)lroundf(engine_surface_height() / engine_surface_dpi_scale()), fm);
     }
 
-    extern int imgui_frame_is_active(void);
-    extern void imgui_frame_reset(void);
+    extern int simgui_frame_is_active_wrapper(void);
     extern int simgui_get_draw_call_count(void);
-    if (imgui_frame_is_active()) {
+    if (simgui_frame_is_active_wrapper()) {
       extern void simgui_render_wrapper(void);
       simgui_render_wrapper();
       g_dc_breakdown.imgui = simgui_get_draw_call_count();
-      imgui_frame_reset();
     }
 
     g_dc_breakdown.total = g_dc_breakdown.mesh_rq_0_4000

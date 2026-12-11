@@ -1,0 +1,198 @@
+# boot-headless — minimal headless engine consumer testbed (core + headless).
+# Deliberately excludes graphics_bindings.c, splat, ozz, noise, and colony scripts.
+
+ENGINE_ROOT := ../..
+ENGINE_SRC  := $(ENGINE_ROOT)/src
+ENGINE_EXT  := $(ENGINE_ROOT)/external
+
+SHELL := /bin/bash
+UNAME_S := $(shell uname -s)
+ifneq ($(UNAME_S),Darwin)
+$(error boot-headless currently targets macOS headless host)
+endif
+
+BUILD_DIR    := build
+OBJ_DIR      := $(BUILD_DIR)/obj
+SHADER_STAGE := $(BUILD_DIR)/shader_gen
+WORKDIR      := $(BUILD_DIR)/workdir
+JTASK_BUILD  := $(abspath $(BUILD_DIR)/jtask)
+JTASK_LIB    := $(JTASK_BUILD)/lib/libjtask.a
+TARGET       := $(BUILD_DIR)/boot_headless
+BUNDLE       := $(BUILD_DIR)/game_service.js
+SOKOL_SHDC   ?= sokol-shdc
+
+CC  := clang
+CXX := clang++
+
+HEADLESS_FLAGS := -DSOKOL_DUMMY_BACKEND -DARC_HEADLESS -DSOKOL_IMGUI_NO_SOKOL_APP \
+                  -DMA_ENABLE_ONLY_SPECIFIC_BACKENDS -DMA_ENABLE_NULL
+
+COMMON_INCLUDES := -I$(SHADER_STAGE) -Isrc -I$(ENGINE_SRC) \
+                   -I$(ENGINE_EXT)/sokol -I$(ENGINE_EXT)/stb \
+                   -I$(ENGINE_EXT)/jtask/src -I$(ENGINE_EXT)/quickjs \
+                   -I$(ENGINE_EXT)/jtask/compat -I$(ENGINE_EXT)/ltask/src \
+                   -I$(ENGINE_EXT)/cimgui -I$(ENGINE_EXT)/cimgui/imgui
+
+CFLAGS   := -std=c11 -Wall -Wextra -O2 -g -Wno-unused-parameter -Wno-missing-field-initializers \
+            $(HEADLESS_FLAGS) $(COMMON_INCLUDES)
+CXXFLAGS := -std=c++11 -O2 -g -Wno-unused-parameter $(HEADLESS_FLAGS) $(COMMON_INCLUDES)
+LDFLAGS  := -lpthread -lm
+
+# Core + headless + minimal bedrock host dependencies required by engine_main.c before Stage 6.
+# Only core JS bindings (engine_bindings, diag_bindings, loader_buffer) are compiled.
+ENGINE_C_SOURCES := \
+    $(ENGINE_SRC)/bedrock/engine_main.c \
+    $(ENGINE_SRC)/bedrock/engine_headless.c \
+    $(ENGINE_SRC)/bedrock/engine_asset.c \
+    $(ENGINE_SRC)/bedrock/helpers.c \
+    $(ENGINE_SRC)/bedrock/platform_path.c \
+    $(ENGINE_SRC)/bedrock/stdin_reader.c \
+    $(ENGINE_SRC)/bedrock/js_runtime.c \
+    $(ENGINE_SRC)/bedrock/input/input.c \
+    $(ENGINE_SRC)/bedrock/sound/sound_miniaudio.c \
+    $(ENGINE_SRC)/bedrock/sound/miniaudio_impl.c \
+    $(ENGINE_SRC)/bedrock/utils/utils.c \
+    $(ENGINE_SRC)/bedrock/utils/shape.c \
+    $(ENGINE_SRC)/bedrock/utils/dynstruct.c \
+    $(ENGINE_SRC)/bedrock/bridge/command_buffer.c \
+    $(ENGINE_SRC)/bedrock/gfx/camera.c \
+    $(ENGINE_SRC)/bedrock/gfx/draw.c \
+    $(ENGINE_SRC)/bedrock/gfx/font_manager.c \
+    $(ENGINE_SRC)/bedrock/gfx/graphics.c \
+    $(ENGINE_SRC)/bedrock/gfx/material.c \
+    $(ENGINE_SRC)/bedrock/gfx/mesh.c \
+    $(ENGINE_SRC)/bedrock/gfx/pipeline_cache.c \
+    $(ENGINE_SRC)/bedrock/gfx/render.c \
+    $(ENGINE_SRC)/bedrock/gfx/render_diagnostics.c \
+    $(ENGINE_SRC)/bedrock/gfx/sdf_text_pipeline.c \
+    $(ENGINE_SRC)/bedrock/gfx/text.c \
+    $(ENGINE_SRC)/bindings/diag_bindings.c \
+    $(ENGINE_SRC)/bindings/engine_bindings.c \
+    $(ENGINE_SRC)/bindings/loader_buffer.c \
+    $(ENGINE_SRC)/types.c
+
+CXX_SOURCES := \
+    $(ENGINE_EXT)/cimgui/cimgui.cpp \
+    $(ENGINE_EXT)/cimgui/imgui/imgui.cpp \
+    $(ENGINE_EXT)/cimgui/imgui/imgui_draw.cpp \
+    $(ENGINE_EXT)/cimgui/imgui/imgui_tables.cpp \
+    $(ENGINE_EXT)/cimgui/imgui/imgui_widgets.cpp \
+    $(ENGINE_EXT)/cimgui/imgui/imgui_demo.cpp \
+    $(ENGINE_SRC)/bedrock/gfx/simgui_impl.cpp
+
+ENGINE_C_OBJS := $(patsubst $(ENGINE_SRC)/%.c,$(OBJ_DIR)/engine/%.o,$(ENGINE_C_SOURCES))
+APP_OBJS      := $(OBJ_DIR)/app/main.o
+CIMGUI_OBJS   := \
+    $(OBJ_DIR)/cimgui/cimgui.o \
+    $(OBJ_DIR)/cimgui/imgui/imgui.o \
+    $(OBJ_DIR)/cimgui/imgui/imgui_draw.o \
+    $(OBJ_DIR)/cimgui/imgui/imgui_tables.o \
+    $(OBJ_DIR)/cimgui/imgui/imgui_widgets.o \
+    $(OBJ_DIR)/cimgui/imgui/imgui_demo.o \
+    $(OBJ_DIR)/engine/bedrock/gfx/simgui_impl.o
+SOKOL_OBJS    := $(OBJ_DIR)/sokol/sokol_gfx.o $(OBJ_DIR)/sokol/sokol_log.o
+
+OBJECTS := $(ENGINE_C_OBJS) $(APP_OBJS) $(CIMGUI_OBJS) $(SOKOL_OBJS)
+
+GENERATED_SHADER := $(SHADER_STAGE)/bedrock/gfx/generated_shader.h
+SDFTEXT_SHADER   := $(SHADER_STAGE)/bedrock/gfx/sdftext_shader.h
+
+.PHONY: all jtask bundle workdir test clean
+
+all: $(TARGET) $(BUNDLE) workdir
+
+jtask: $(JTASK_LIB)
+
+$(JTASK_LIB):
+	@$(MAKE) -C $(ENGINE_EXT)/jtask MODE=checked BUILD_DIR=$(JTASK_BUILD)
+
+$(GENERATED_SHADER): $(ENGINE_SRC)/shader/shader_core.glsl $(ENGINE_SRC)/shader/user_fragment.glsl $(ENGINE_SRC)/shader/shader_utils.glsl
+	@mkdir -p $(SHADER_STAGE)/bedrock/gfx
+	cp $(ENGINE_SRC)/shader/user_fragment.glsl $(SHADER_STAGE)/user_fragment.glsl
+	cp $(ENGINE_SRC)/shader/shader_utils.glsl $(SHADER_STAGE)/shader_utils.glsl
+	sed '/^@header/d' $(ENGINE_SRC)/shader/shader_core.glsl > $(SHADER_STAGE)/_shader_core_c.glsl
+	$(SOKOL_SHDC) --input $(SHADER_STAGE)/_shader_core_c.glsl --output $(SHADER_STAGE)/generated_shader.h --slang metal_macos:hlsl5 --format sokol
+	cp $(SHADER_STAGE)/generated_shader.h $(GENERATED_SHADER)
+
+$(SDFTEXT_SHADER): $(ENGINE_SRC)/shader/sdftext.glsl
+	@mkdir -p $(SHADER_STAGE)/bedrock/gfx
+	$(SOKOL_SHDC) --input $(ENGINE_SRC)/shader/sdftext.glsl --output $(SHADER_STAGE)/sdftext_shader.h --slang metal_macos:hlsl5 --format sokol
+	cp $(SHADER_STAGE)/sdftext_shader.h $(SDFTEXT_SHADER)
+
+$(OBJ_DIR)/engine/bedrock/gfx/render.o \
+$(OBJ_DIR)/engine/bedrock/gfx/graphics.o \
+$(OBJ_DIR)/engine/bedrock/gfx/pipeline_cache.o: $(GENERATED_SHADER)
+
+$(OBJ_DIR)/engine/bedrock/gfx/sdf_text_pipeline.o: $(SDFTEXT_SHADER)
+
+$(OBJ_DIR)/engine/%.o: $(ENGINE_SRC)/%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
+
+$(OBJ_DIR)/app/main.o: src/main.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
+
+$(OBJ_DIR)/cimgui/%.o: $(ENGINE_EXT)/cimgui/%.cpp
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) -MMD -MP -c $< -o $@
+
+$(OBJ_DIR)/engine/bedrock/gfx/simgui_impl.o: $(ENGINE_SRC)/bedrock/gfx/simgui_impl.cpp
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) -MMD -MP -c $< -o $@
+
+$(OBJ_DIR)/sokol/sokol_gfx.o: $(ENGINE_EXT)/sokol/c/sokol_gfx.c $(ENGINE_EXT)/sokol/c/sokol_gfx.h
+	@mkdir -p $(dir $@)
+	$(CC) -c -x objective-c -std=c11 -O2 -DIMPL -DSOKOL_DUMMY_BACKEND -I$(ENGINE_EXT)/sokol/c $< -o $@
+
+$(OBJ_DIR)/sokol/sokol_log.o: $(ENGINE_EXT)/sokol/c/sokol_log.c $(ENGINE_EXT)/sokol/c/sokol_log.h
+	@mkdir -p $(dir $@)
+	$(CC) -c -x objective-c -std=c11 -O2 -DIMPL -DSOKOL_DUMMY_BACKEND -I$(ENGINE_EXT)/sokol/c $< -o $@
+
+$(TARGET): $(JTASK_LIB) $(OBJECTS)
+	$(CXX) $(OBJECTS) $(JTASK_LIB) -o $@ $(LDFLAGS)
+
+bundle: $(BUNDLE)
+
+$(BUNDLE): scripts/bundle.mjs scripts/game/boot/00_boot_headless.ts \
+           $(ENGINE_ROOT)/scripts/rt/render_service.js \
+           $(ENGINE_ROOT)/scripts/bedrock/00_time.ts \
+           $(ENGINE_ROOT)/scripts/bedrock/00_types.ts \
+           $(ENGINE_ROOT)/scripts/bedrock/01_long_event_handler.ts \
+           $(ENGINE_ROOT)/scripts/bedrock/02_game_init.ts \
+           $(ENGINE_ROOT)/scripts/bedrock/03_frame_callbacks.ts \
+           $(ENGINE_ROOT)/scripts/bedrock/03_loader.ts \
+           $(ENGINE_ROOT)/scripts/bedrock/99_startup.ts \
+           $(ENGINE_ROOT)/scripts/config/00_run_mode.ts
+	@node --no-warnings scripts/bundle.mjs $(ENGINE_ROOT)/scripts scripts $(BUNDLE)
+
+workdir: $(BUNDLE)
+	@mkdir -p $(WORKDIR)/res/fonts
+	@cp -f $(ENGINE_EXT)/cimgui/imgui/misc/fonts/DroidSans.ttf $(WORKDIR)/res/fonts/LiberationSans.ttf
+	@ln -sfn $(abspath $(ENGINE_EXT)) $(WORKDIR)/external
+	@ln -sfn $(abspath $(ENGINE_ROOT)/scripts/rt) $(WORKDIR)/engine_rt
+	@ln -sfn $(abspath scripts) $(WORKDIR)/scripts
+	@ln -sfn $(abspath $(BUILD_DIR)) $(WORKDIR)/bundle
+
+test: all
+	@mkdir -p $(BUILD_DIR)/logs
+	@echo "[boot-headless] 1/5 verifying bundle excludes colony framework and binary excludes graphics_bindings..."
+	@python3 -c 'import pathlib, subprocess, sys; b = pathlib.Path("$(BUNDLE)").read_text("utf-8"); assert "TickManager" not in b and "TickScheduler" not in b, "colony symbols leaked into boot-headless bundle"; syms = subprocess.check_output(["nm", "$(TARGET)"], text=True); assert "graphics_upload_queued_file_textures" not in syms, "graphics_bindings leaked into boot-headless binary"'
+	@echo "[boot-headless] 2/5 running 120 frames (normal mode)..."
+	@cd $(WORKDIR) && ARC_HEADLESS_HZ=1000 ../boot_headless > ../logs/run_normal.log 2>&1
+	@python3 -c 'import pathlib; t = pathlib.Path("$(BUILD_DIR)/logs/run_normal.log").read_text("utf-8", errors="replace"); assert "[boot-headless] PASS frames=120" in t, f"missing PASS marker in run_normal.log:\n{t}"'
+	@echo "[boot-headless] 3/5 running 120 frames (verbose -v mode, verifying F6 diag.memoryUsage)..."
+	@cd $(WORKDIR) && ARC_HEADLESS_HZ=1000 ../boot_headless -v > ../logs/run_verbose.log 2>&1
+	@python3 -c 'import pathlib; t = pathlib.Path("$(BUILD_DIR)/logs/run_verbose.log").read_text("utf-8", errors="replace"); assert "[boot-headless] PASS frames=120" in t, f"missing PASS marker in run_verbose.log:\n{t}"; assert "[RTT] Frame 60 |" in t and "Mem:" in t, f"missing verbose RTT/Mem log in run_verbose.log:\n{t}"; assert "mainthread_run failed" not in t and "SCRIPT_ERROR" not in t, f"unexpected error in run_verbose.log:\n{t}"'
+	@echo "[boot-headless] 4/5 verifying clean non-zero exit on startup error (--mode fail)..."
+	@set +e; cd $(WORKDIR) && ARC_HEADLESS_HZ=1000 ../boot_headless --mode fail > ../logs/run_fail.log 2>&1; rc=$$?; set -e; \
+	  if [ "$$rc" -eq 0 ]; then echo "expected non-zero exit on --mode fail, got 0" >&2; exit 1; fi
+	@python3 -c 'import pathlib; t = pathlib.Path("$(BUILD_DIR)/logs/run_fail.log").read_text("utf-8", errors="replace"); assert "intentional startup failure test" in t, f"missing failure message in run_fail.log:\n{t}"'
+	@echo "[boot-headless] 5/5 checking bedrock header isolation (F7)..."
+	@python3 -c 'import pathlib; bad = [f"{p}:{i+1}:{line}" for p in sorted(pathlib.Path("$(ENGINE_SRC)/bedrock").rglob("*")) if p.is_file() for i, line in enumerate(p.read_text("utf-8", errors="replace").splitlines()) if "bindings/" in line]; assert not bad, "bindings/ found in src/bedrock:\n" + "\n".join(bad)'
+	@echo "[boot-headless] ALL CHECKS PASSED"
+
+clean:
+	rm -rf $(BUILD_DIR)
+
+-include $(OBJECTS:.o=.d)

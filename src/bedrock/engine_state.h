@@ -3,6 +3,7 @@
 
 #include "../types.h"
 #include "quickjs.h"
+#include <stdbool.h>
 #include <stdint.h>
 
 // Engine-internal state shared between engine_main.c (owner) and the
@@ -43,7 +44,7 @@ typedef struct {
 typedef void (*JS_Runtime_Game_Bindings_Fn)(JSContext *js_ctx);
 
 // Registrar that installs engine-provided JS bindings into a JSContext.
-// See src/bindings/common_bindings.h for ready-made implementations.
+// See common_bindings.h in the engine binding layer for ready-made implementations.
 typedef void (*Engine_JS_Bindings_Registrar)(JSContext *js_ctx);
 
 // Arc_Engine_State collects the scattered engine-lifetime globals into a
@@ -68,7 +69,7 @@ typedef struct {
     // Engine-binding registrar invoked inside js_init_message_module
     // (which jtask weak-links and calls for every worker ctx + the
     // bootstrap ctx). Consumers supply arc_register_main_js_bindings
-    // from src/bindings/common_bindings.h via Engine_Config.
+    // from common_bindings.h via Engine_Config.
     Engine_JS_Bindings_Registrar js_main_bindings_registrar;
 
     // Engine-binding registrar for the render_service worker ctx,
@@ -95,6 +96,11 @@ typedef struct {
     void (*pass_begin_render_hook)(void);
     // render queue at which the 0-4000 band is split around post_mesh_render_hook (0 = after the band)
     int post_mesh_render_queue;
+
+    // Optional pre-frame GPU upload hook invoked on the render thread at the
+    // beginning of js_message_render_frame (before core_render_frame_start).
+    // Returns false on upload failure. Registered by graphics module init.
+    bool (*before_render_frame_hook)(void);
 } Arc_Engine_State;
 
 // Returns the singleton. Never NULL. Storage is in engine_main.c.

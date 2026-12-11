@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "projects": [
+    {
+      "name": "boot-headless",
+      "dir": "boot-headless",
+      "modules": ["core", "headless"],
+      "windowed": false,
+      "estimated_seconds": 3,
+      "description": "Minimal headless consumer startup, 120-frame run, verbose memory reporting, and clean exit"
+    }
+  ]
+}

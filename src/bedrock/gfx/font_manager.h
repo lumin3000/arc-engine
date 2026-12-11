@@ -58,6 +58,9 @@ float font_manager_sdf_distance(struct font_manager *F, uint8_t num_pixel);
 
 int font_manager_has_codepoint(struct font_manager *F, int font_id, int codepoint);
 
+void font_manager_set_global(struct font_manager *F);
+struct font_manager *font_manager_get_global(void);
+
 static inline uint32_t codepoint_key(int font, int codepoint) {
     return (uint32_t)((font << 24) | codepoint);
 }

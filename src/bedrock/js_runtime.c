@@ -1,7 +1,6 @@
 
 #include "js_runtime.h"
 #include "js_runtime_internal.h"
-#include "../bindings/graphics_bindings.h"
 #include "engine_main.h"
 #include "engine_state.h"
 #include "../log.h"
@@ -552,7 +551,8 @@ static JSValue js_message_render_frame(JSContext *ctx, JSValueConst self,
   js_runtime_assert_render_thread();
   if (argc != 1 || !JS_IsFunction(ctx, argv[0]))
     return JS_ThrowTypeError(ctx, "render_frame requires a callback");
-  if (!graphics_upload_queued_file_textures())
+  bool (*before_frame)(void) = arc_engine_state()->before_render_frame_hook;
+  if (before_frame && !before_frame())
     return JS_ThrowInternalError(ctx, "Failed to upload queued material texture");
   core_render_frame_start();
   JSValue result = JS_Call(ctx, argv[0], JS_UNDEFINED, 0, NULL);
@@ -656,7 +656,7 @@ int js_init_message_module(JSContext *ctx) {
   // jtask weak-links this function and invokes it in every worker ctx
   // (game_service, render_service, loader_service, ...) as well as the
   // bootstrap ctx. The registrar is therefore the single hook that
-  // reaches all JSContexts — bedrock/ stays free of bindings/ includes
+  // reaches all JSContexts — bedrock stays free of binding-layer includes
   // and the consumer controls which engine bindings are installed.
   Engine_JS_Bindings_Registrar main_registrar =
       arc_engine_state()->js_main_bindings_registrar;
@@ -821,6 +821,7 @@ void js_runtime_shutdown(void) {
   g_render_ctx_modules_initialized = g_mod_scripts_loaded = 0;
   atomic_store(&g_render_service_ready, 0);
   g_bootstrap_ctx = NULL;
+  arc_engine_state()->before_render_frame_hook = NULL;
   JS_SetErrorCallback(NULL);
 
   if (g_context) {

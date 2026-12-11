@@ -112,7 +112,7 @@ typedef struct {
     // weak-links js_init_message_module and calls it for every worker
     // ctx plus the bootstrap ctx, and the engine invokes this registrar
     // inside js_init_message_module. Consumers typically pass
-    // arc_register_main_js_bindings from bindings/common_bindings.h.
+    // arc_register_main_js_bindings from common_bindings.h.
     // Required — js_init_message_module logs an error if NULL and the
     // worker will see no engine globals.
     void (*register_main_js_bindings)(JSContext *js_ctx);

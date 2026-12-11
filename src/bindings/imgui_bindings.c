@@ -27,6 +27,7 @@
 // simgui wrapper (implemented in simgui_impl.cpp)
 extern void simgui_setup_wrapper(void);
 extern void simgui_new_frame_wrapper(int width, int height, double delta_time);
+extern int simgui_frame_is_active_wrapper(void);
 extern void simgui_render_wrapper(void);
 extern void simgui_shutdown_wrapper(void);
 extern bool simgui_handle_event_wrapper(const sapp_event *event);
@@ -47,7 +48,6 @@ extern bool graphics_texture_lookup(int texture_id, sg_image *image, sg_view *vi
 
 static struct {
   int initialized;
-  int frame_active;
 } g_imgui = {0};
 
 // checkbox/slider/textbox ID-based 状态存储
@@ -59,12 +59,6 @@ static struct {
 static bool g_checkbox_states[MAX_CHECKBOX_STATES];
 static float g_slider_states[MAX_SLIDER_STATES];
 static char g_textbox_states[MAX_TEXTBOX_STATES][MAX_TEXTBOX_LEN];
-
-int imgui_frame_is_active(void) {
-  return g_imgui.initialized && g_imgui.frame_active;
-}
-
-void imgui_frame_reset(void) { g_imgui.frame_active = 0; }
 
 // ============================================================================
 // Lifecycle
@@ -89,12 +83,11 @@ static JSValue js_imgui_begin_frame(JSContext *ctx, JSValueConst this_val,
   if (!g_imgui.initialized)
     return JS_UNDEFINED;
   // 防止同一帧多次调用 NewFrame（WindowStack 和 imgui_demo 都可能调）
-  if (g_imgui.frame_active)
+  if (simgui_frame_is_active_wrapper())
     return JS_UNDEFINED;
   int w = engine_surface_width();
   int h = engine_surface_height();
   simgui_new_frame_wrapper(w, h, 1.0 / 60.0);
-  g_imgui.frame_active = 1;
   return JS_UNDEFINED;
 }
 

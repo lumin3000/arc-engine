@@ -11,7 +11,9 @@
 //   graphics.free_mesh(meshId)
 
 #include "bedrock/utils/utils.h"
+#include "bedrock/engine_state.h"
 #include "bedrock/js_runtime.h"
+#include "graphics_bindings.h"
 
 // ... existing includes ...
 
@@ -2149,6 +2151,11 @@ int js_init_graphics_module(JSContext *ctx) {
 
   JS_SetPropertyStr(ctx, global, "graphics", obj);
   JS_FreeValue(ctx, global);
+
+  if (js_runtime_is_render_thread()) {
+    arc_engine_state()->before_render_frame_hook =
+        graphics_upload_queued_file_textures;
+  }
 
   LOG_VERBOSE("[graphics_bindings] module loaded\n");
   return 0;

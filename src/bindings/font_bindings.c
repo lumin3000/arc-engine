@@ -325,13 +325,13 @@ static JSValue js_font_draw_text(JSContext *ctx, JSValueConst this_val,
 // 初始化 / 销毁
 // ============================================================================
 
-// 全局访问函数 (用于 render.c)
+// 全局访问函数 (转发至 bedrock/gfx/font_manager 单例槽)
 struct font_manager *get_global_font_manager(void) {
-    return g_font_manager;
+    return font_manager_get_global();
 }
 
 struct font_manager *font_bindings_get_manager(void) {
-    return g_font_manager;
+    return font_manager_get_global();
 }
 
 int js_init_font_module(JSContext *ctx) {
@@ -343,6 +343,7 @@ int js_init_font_module(JSContext *ctx) {
             return -1;
         }
         font_manager_init(g_font_manager);
+        font_manager_set_global(g_font_manager);
     }
 
     JSValue global = JS_GetGlobalObject(ctx);
@@ -379,6 +380,7 @@ int js_init_font_module(JSContext *ctx) {
 
 void js_shutdown_font_module(void) {
     if (g_font_manager) {
+        font_manager_set_global(NULL);
         font_manager_shutdown(g_font_manager);
         free(g_font_manager);
         g_font_manager = NULL;

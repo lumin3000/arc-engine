@@ -241,6 +241,7 @@ static void engine_on_init(void) {
   LOG_INFO("[engine] init js_runtime\n");
   if (js_runtime_init() < 0) {
     LOG_ERROR("[engine] js_runtime_init failed\n");
+    engine_host_request_quit(1);
   }
 
   LOG_INFO("[engine] init done\n");

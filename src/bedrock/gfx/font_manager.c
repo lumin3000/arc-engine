@@ -514,3 +514,13 @@ float font_manager_sdf_distance(struct font_manager *F, uint8_t num_pixel) {
     (void)F;
     return (num_pixel * PIXEL_DIST_SCALE) / 255.0f;
 }
+
+static struct font_manager *g_registered_font_manager = NULL;
+
+void font_manager_set_global(struct font_manager *F) {
+    g_registered_font_manager = F;
+}
+
+struct font_manager *font_manager_get_global(void) {
+    return g_registered_font_manager;
+}

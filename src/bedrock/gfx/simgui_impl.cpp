@@ -15,6 +15,7 @@ extern "C" {
 #include <cstdlib>
 
 static bool s_simgui_initialized = false;
+static bool s_simgui_frame_active = false;
 static float s_font_em_scale = 0.0f;  // 0 = setup 未跑, 消费者读到应 fail-fast
 
 // stb_truetype 把字号解释为 (ascent-descent) 像素行高, 浏览器/CSS 把 font-size
@@ -87,13 +88,18 @@ void simgui_setup_wrapper(void) {
 }
 
 void simgui_new_frame_wrapper(int width, int height, double delta_time) {
-    if (!s_simgui_initialized) return;
+    if (!s_simgui_initialized || s_simgui_frame_active) return;
     simgui_frame_desc_t desc = {};
     desc.width = width;
     desc.height = height;
     desc.dpi_scale = engine_surface_dpi_scale();
     desc.delta_time = delta_time;
     simgui_new_frame(&desc);
+    s_simgui_frame_active = true;
+}
+
+int simgui_frame_is_active_wrapper(void) {
+    return (s_simgui_initialized && s_simgui_frame_active) ? 1 : 0;
 }
 
 static int s_last_draw_calls = 0;
@@ -120,7 +126,8 @@ static double s_total_tex_updates = 0;
 static double s_total_tex_update_bytes = 0;
 
 void simgui_render_wrapper(void) {
-    if (!s_simgui_initialized) return;
+    if (!s_simgui_initialized || !s_simgui_frame_active) return;
+    s_simgui_frame_active = false;
     // Render() 内部同样先 EndFrame (已结束则跳过), 提前结束后纹理登记已完整, 状态即 simgui_render 要处理的集合
     ImGui::EndFrame();
     {
@@ -227,6 +234,7 @@ float simgui_get_font_em_scale(void) {
 void simgui_shutdown_wrapper(void) {
     simgui_shutdown();
     s_simgui_initialized = false;
+    s_simgui_frame_active = false;
 }
 
 #ifndef ARC_HEADLESS

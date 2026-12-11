@@ -184,6 +184,10 @@ const BlockingTaskQueue = {
             this._runBlockedFrameHooks();
             return;
         }
+        if (typeof draw === 'undefined') {
+            this._runBlockedFrameHooks();
+            return;
+        }
 
         draw.rect(0, 0, 480, 270, {
             col: [0.15, 0.15, 0.15, 1.0],
