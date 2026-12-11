@@ -1,6 +1,6 @@
 # arc-engine
 
-基于 sokol_gfx + QuickJS + jtask 的 2D 游戏引擎，供多个小游戏项目并行复用。
+基于 sokol_gfx + QuickJS + jtask 的游戏引擎，供多个项目并行复用。二维部分是精灵批、SDF 文本和 ImGui；三维部分是通用网格、ozz 骨骼动画和等距视角下的 splat 渲染（`src/bedrock/splat/`）。
 
 ## 特性
 
@@ -20,8 +20,8 @@ scripts/bedrock/     引擎 JS 骨架（time/types/loader/game/find/startup ...�
 scripts/render/      渲染封装
 scripts/tick/        tick 系统
 scripts/rt/          jtask 服务（start/loader/render）
+testbed/             引擎自己的测试项目（见下）
 external/            第三方依赖
-tools/               atlas 打包等
 ```
 
 ## 接入方式
@@ -38,7 +38,18 @@ git submodule add git@github.com:lumin3000/arc-engine.git external/arc-engine
 - `scripts/game/<name>/` 游戏专属 JS 逻辑
 - `res/` `data/` 资源
 
-详见 [docs/how_to_consume.md](docs/how_to_consume.md)。
+公开接口见 [docs/engine_api.md](docs/engine_api.md)；最小的可运行例子是 `testbed/boot-headless`。
+
+## 测试项目
+
+`testbed/` 下每个子目录是一个只选部分模块的最小使用方，自己退出并用退出码报告成败；`testbed/catalog.json` 登记它们测什么、要不要窗口、大约多久。
+
+```bash
+SOKOL_SHDC=/path/to/sokol-shdc testbed/run_all.sh                  # 全部
+SOKOL_SHDC=/path/to/sokol-shdc testbed/run_all.sh --headless-only  # 不开窗口的
+```
+
+引擎仓不带 `sokol-shdc`。它在 PATH 上时可以不写 `SOKOL_SHDC=`；从干净状态构建而两者都没有时，着色器生成这一步会失败。
 
 ## 引擎边界
 

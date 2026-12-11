@@ -74,7 +74,6 @@ ENGINE_C_SOURCES := \
     $(ENGINE_SRC)/bedrock/gfx/camera.c \
     $(ENGINE_SRC)/bedrock/gfx/draw.c \
     $(ENGINE_SRC)/bedrock/gfx/font_manager.c \
-    $(ENGINE_SRC)/bedrock/gfx/generic_shader.c \
     $(ENGINE_SRC)/bedrock/gfx/graphics.c \
     $(ENGINE_SRC)/bedrock/gfx/material.c \
     $(ENGINE_SRC)/bedrock/gfx/mesh.c \

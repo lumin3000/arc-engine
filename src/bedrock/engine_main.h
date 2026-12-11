@@ -27,7 +27,7 @@ typedef struct {
 
     // Startup
     const char *default_run_mode;    // default value for --mode (game-defined)
-    float master_volume;             // 0..1; 0.25 if 0 and sound is used
+    float master_volume;             // 0 = engine default (0.25); > 0 = that volume, at most 1; < 0 = silent
     float zoom_level;                // initial zoom; 2.0 if 0
     Vec3 camera_initial_pos;
     Vec3 camera_initial_rot;
@@ -66,6 +66,11 @@ typedef struct {
     // 0 = engine default (5000 ms); < 0 = disable execution timeout.
     int js_exec_timeout_ms;
 
+    // true: an {"cmd":"eval"} line on standard input is refused before any
+    // script sees it. false (the default) keeps the development behaviour:
+    // the render service evaluates its "js" text.
+    bool disable_stdin_eval;
+
     // Optional: override paths for jtask bootstrap and the main JS entry.
     // Useful for consumers that bundle the engine as a submodule, where
     // the default "external/jtask/..." is not where jtask actually lives.
@@ -92,10 +97,13 @@ typedef struct {
     // fragment shader textures).
     void (*on_render_ready)(void);
 
-    // Invoked every frame inside the render pass, after the engine has
-    // submitted opaque/queue-ordered meshes but before the main draw
-    // loop. Games with custom render paths (skinned animation, particle
-    // systems) install a hook here. NULL = no-op.
+    // Invoked every frame inside the render pass, after the sprite batches
+    // and after the meshes and instanced meshes of the render queues below
+    // 4000, before the queues from 4000 up (overlays). With
+    // engine_set_post_mesh_render_queue(rq) it runs earlier: between the
+    // queues below rq and those from rq up to 4000. Consumers with their
+    // own render paths (skinned animation, particles) install a hook here.
+    // NULL = no-op.
     void (*on_post_mesh_render)(void);
 
     // Invoked every frame before the swapchain render pass begins (outside

@@ -847,8 +847,35 @@ void js_runtime_shutdown(void) {
   LOG_INFO("[Lifecycle] runtime released: workers joined, services/context freed, pending messages=0\n");
 }
 
+// True when the line is a JSON object whose "cmd" is the string "eval": the test the render
+// service applies before it evaluates the line's "js" text.
+static bool stdin_command_is_eval(const char *cmd) {
+  JSValue parsed = JS_ParseJSON(g_context, cmd, strlen(cmd), "<stdin>");
+  if (JS_IsException(parsed)) {
+    JS_FreeValue(g_context, JS_GetException(g_context));
+    return false;
+  }
+  bool is_eval = false;
+  if (JS_IsObject(parsed)) {
+    JSValue name = JS_GetPropertyStr(g_context, parsed, "cmd");
+    if (JS_IsString(name)) {
+      const char *text = JS_ToCString(g_context, name);
+      is_eval = text && strcmp(text, "eval") == 0;
+      JS_FreeCString(g_context, text);
+    }
+    JS_FreeValue(g_context, name);
+  }
+  JS_FreeValue(g_context, parsed);
+  return is_eval;
+}
+
 void js_runtime_handle_external_command(const char *cmd) {
   if (!g_initialized || !g_context) {
+    return;
+  }
+
+  if (arc_engine_state()->stdin_eval_disabled && stdin_command_is_eval(cmd)) {
+    LOG_ERROR("[stdin] eval refused: disabled by Engine_Config.disable_stdin_eval\n");
     return;
   }
 

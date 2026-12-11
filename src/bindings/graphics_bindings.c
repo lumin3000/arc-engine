@@ -681,9 +681,8 @@ static JSValue js_graphics_texture_update(JSContext *ctx, JSValueConst this_val,
 //   flip  水平镜像
 //   scale 绕图心等比缩放 (双线性)
 //   tint  RGBA 乘子
-//   fx    颜色变换 [mode, a, b, c], 数学与消费者 shader 侧染色逐式对齐:
-//         mode 1: a=hue 角度(deg) W3C hue-rotate 阵, b=saturate 插值, c=明度标量
-//         mode 2: a=hue, b=sat, c=明度增益 — 保明度重着色 + 暗部保护
+//   fx    四个数, 第一个 >= 0.5 时连同该层每个像素交给使用方用 graphics_set_compose_fx
+//         登记的颜色变换; 引擎不解释其余三个数。带 fx 而没有登记变换即报错
 // 合成: 槽先清零 → 逐层 (scale → fx → tint → 量化 8bit) alpha-over →
 //       outlineR>0 时对整体 alpha 做半径 R 圆盘膨胀垫黑底 → 写入 staging。
 // ============================================================================
@@ -736,71 +735,9 @@ static const ComposeSrcCache *compose_src_get(const char *path) {
   return &g_compose_src[slot];
 }
 
-static float compose_smoothstep(float lo, float hi, float x) {
-  float t = (x - lo) / (hi - lo);
-  t = t < 0.0f ? 0.0f : (t > 1.0f ? 1.0f : t);
-  return t * t * (3.0f - 2.0f * t);
-}
+static Graphics_Compose_Fx g_compose_fx;
 
-static void compose_hsl_to_rgb(float h, float s, float l, float out[3]) {
-  float c = (1.0f - fabsf(2.0f * l - 1.0f)) * s;
-  float hp = fmodf(h, 360.0f) / 60.0f;
-  if (hp < 0.0f) hp += 6.0f;
-  float x = c * (1.0f - fabsf(fmodf(hp, 2.0f) - 1.0f));
-  float r1, g1, b1;
-  if (hp < 1.0f)      { r1 = c; g1 = x; b1 = 0; }
-  else if (hp < 2.0f) { r1 = x; g1 = c; b1 = 0; }
-  else if (hp < 3.0f) { r1 = 0; g1 = c; b1 = x; }
-  else if (hp < 4.0f) { r1 = 0; g1 = x; b1 = c; }
-  else if (hp < 5.0f) { r1 = x; g1 = 0; b1 = c; }
-  else                { r1 = c; g1 = 0; b1 = x; }
-  float m = l - 0.5f * c;
-  out[0] = r1 + m; out[1] = g1 + m; out[2] = b1 + m;
-}
-
-// 与消费者 shader 染色逐式对齐 (mode1=hue-rotate·saturate·light, mode2=保L重着色);
-// 暗部保护窗与 shader 常量同值
-#define COMPOSE_FX_DARK_LO 0.10f
-#define COMPOSE_FX_DARK_HI 0.24f
-
-static void compose_fx_apply(float rgb[3], const float fx[4]) {
-  float mode = fx[0];
-  if (mode < 0.5f) return;
-  if (mode < 1.5f) {
-    float rad = fx[1] * (float)M_PI / 180.0f;
-    float c = cosf(rad), s = sinf(rad);
-    float r = rgb[0], g = rgb[1], b = rgb[2];
-    float or_ = (0.213f + c * 0.787f - s * 0.213f) * r +
-                (0.715f - c * 0.715f - s * 0.715f) * g +
-                (0.072f - c * 0.072f + s * 0.928f) * b;
-    float og = (0.213f - c * 0.213f + s * 0.143f) * r +
-               (0.715f + c * 0.285f + s * 0.140f) * g +
-               (0.072f - c * 0.072f - s * 0.283f) * b;
-    float ob = (0.213f - c * 0.213f - s * 0.787f) * r +
-               (0.715f - c * 0.715f + s * 0.715f) * g +
-               (0.072f + c * 0.928f + s * 0.072f) * b;
-    float lum = or_ * 0.213f + og * 0.715f + ob * 0.072f;
-    float sat = fx[2];
-    or_ = lum + (or_ - lum) * sat;
-    og = lum + (og - lum) * sat;
-    ob = lum + (ob - lum) * sat;
-    float light = fx[3];
-    rgb[0] = fminf(fmaxf(or_ * light, 0.0f), 1.0f);
-    rgb[1] = fminf(fmaxf(og * light, 0.0f), 1.0f);
-    rgb[2] = fminf(fmaxf(ob * light, 0.0f), 1.0f);
-    return;
-  }
-  float mx = fmaxf(rgb[0], fmaxf(rgb[1], rgb[2]));
-  float mn = fminf(rgb[0], fminf(rgb[1], rgb[2]));
-  float l_orig = (mx + mn) * 0.5f;
-  float protect = compose_smoothstep(COMPOSE_FX_DARK_LO, COMPOSE_FX_DARK_HI, l_orig);
-  float l_dyed = fminf(fmaxf(l_orig * fx[3], 0.0f), 1.0f);
-  float dyed[3];
-  compose_hsl_to_rgb(fx[1], fx[2], l_dyed, dyed);
-  rgb[0] = rgb[0] + (dyed[0] - rgb[0]) * protect;
-  rgb[1] = rgb[1] + (dyed[1] - rgb[1]) * protect;
-  rgb[2] = rgb[2] + (dyed[2] - rgb[2]) * protect;
-}
+void graphics_set_compose_fx(Graphics_Compose_Fx fx) { g_compose_fx = fx; }
 
 static float compose_get_num(JSContext *ctx, JSValueConst obj, const char *key,
                              float dflt) {
@@ -949,8 +886,14 @@ static JSValue js_graphics_compose_layers(JSContext *ctx, JSValueConst this_val,
     float tint[4], fx[4];
     bool hasTint = compose_get_vec(ctx, lv, "tint", tint, 4);
     bool hasFx = compose_get_vec(ctx, lv, "fx", fx, 4) && fx[0] >= 0.5f;
-    // op "erase" (plan_actor_mask_layer §2.3): 擦除层——槽内已合成像素的 alpha 乘以本层 alpha
-    // (straight alpha 只动 A 不动 RGB), 层图幅外不动; 不做 fx/tint。兜帽帽口 mask 用。
+    if (hasFx && !g_compose_fx) {
+      JS_FreeValue(ctx, lv);
+      free(acc); free(lay);
+      return JS_ThrowInternalError(
+          ctx, "compose_layers: layer %d carries fx but no colour transform is registered", li);
+    }
+    // op "erase": 擦除层——槽内已合成像素的 alpha 乘以本层 alpha
+    // (straight alpha 只动 A 不动 RGB), 层图幅外不动; 不做 fx/tint。
     bool erase = false;
     {
       JSValue opV = JS_GetPropertyStr(ctx, lv, "op");
@@ -1026,7 +969,7 @@ static JSValue js_graphics_compose_layers(JSContext *ctx, JSValueConst this_val,
     for (size_t p = 0; p < (size_t)lw * lh; p++) {
       float *px = lay + p * 4;
       if (px[3] <= 0.0f && !hasFx) continue;
-      if (hasFx) compose_fx_apply(px, fx);
+      if (hasFx) g_compose_fx(px, fx);
       if (hasTint) {
         px[0] *= tint[0]; px[1] *= tint[1]; px[2] *= tint[2]; px[3] *= tint[3];
       }
@@ -1625,40 +1568,7 @@ static JSValue js_graphics_stats(JSContext *ctx, JSValueConst this_val,
   return ret;
 }
 
-// ============================================================================
-// graphics.create_shader(vs, fs) -> shaderId
-// ============================================================================
-
-#include "bedrock/gfx/generic_shader.h"
 #include "bedrock/gfx/pipeline_cache.h"
-
-static JSValue js_graphics_create_shader(JSContext *ctx, JSValueConst this_val,
-                                         int argc, JSValueConst *argv) {
-  if (argc < 2) {
-    return JS_ThrowTypeError(
-        ctx, "graphics.create_shader requires 2 arguments (vs, fs)");
-  }
-
-  const char *vs = JS_ToCString(ctx, argv[0]);
-  if (!vs)
-    return JS_EXCEPTION;
-  const char *fs = JS_ToCString(ctx, argv[1]);
-  if (!fs) {
-    JS_FreeCString(ctx, vs);
-    return JS_EXCEPTION;
-  }
-
-  sg_shader shd = generic_shader_create(vs, fs);
-
-  JS_FreeCString(ctx, vs);
-  JS_FreeCString(ctx, fs);
-
-  if (shd.id == SG_INVALID_ID) {
-    return JS_ThrowInternalError(ctx, "Failed to create shader");
-  }
-
-  return JS_NewInt32(ctx, (int32_t)shd.id);
-}
 
 // ============================================================================
 // graphics.set_mesh_shader(meshId, shaderId)
@@ -2105,9 +2015,6 @@ int js_init_graphics_module(JSContext *ctx) {
                     JS_NewCFunction(ctx, js_graphics_stats, "stats", 0));
 
   // New Bindings
-  JS_SetPropertyStr(
-      ctx, obj, "create_shader",
-      JS_NewCFunction(ctx, js_graphics_create_shader, "create_shader", 2));
   JS_SetPropertyStr(
       ctx, obj, "set_mesh_shader",
       JS_NewCFunction(ctx, js_graphics_set_mesh_shader, "set_mesh_shader", 2));

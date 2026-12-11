@@ -61,7 +61,7 @@ void engine_set_camera_wheel_blocked(bool blocked) {
 }
 
 // ---------------------------------------------------------------------------
-// Frame-rate cap (RW-style pacing). setting = Engine_Config.frame_cap_fps +
+// Frame-rate cap. setting = Engine_Config.frame_cap_fps +
 // runtime engine_set_frame_cap_fps; env = ARC_FRAME_CAP (-1 unset, wins over
 // setting when >= 0); effective is what the frame pacer uses. 0 = uncapped.
 
@@ -233,6 +233,7 @@ static void engine_on_init(void) {
     arc_engine_state()->js_exec_timeout_us = 5000000ULL;
   }
   arc_engine_state()->js_exec_timeout_configured = true;
+  arc_engine_state()->stdin_eval_disabled = g_cfg.disable_stdin_eval;
   // Forward binding registrars to Arc_Engine_State. Must happen BEFORE
   // js_runtime_init() because js_init_message_module consults the
   // singleton as soon as it's called for the bootstrap ctx, and jtask
@@ -394,8 +395,8 @@ static void engine_on_frame(void) {
     if (ctx.gs->desired_zoom_level > ctx.gs->zoom_max)
       ctx.gs->desired_zoom_level = ctx.gs->zoom_max;
 
-    // 平滑走 60Hz 固定步 (RW Verse/Gen.cs FixedTimeStepUpdate: buffer+=min(dt,1),
-    // n=floor(buffer/step), buffer-=n*step; CameraDriver 缩放平滑同法), 帧率无关。
+    // 平滑走 60Hz 固定步 (buffer+=min(dt,1), n=floor(buffer/step),
+    // buffer-=n*step), 帧率无关。
     // dt 已被 MIN_FRAME_TIME 封顶, 单帧最多补 3 步; 屏蔽期不累加不步进。
     static float zoom_step_buffer = 0.0f;
     const float zoom_step = 1.0f / 60.0f;
@@ -432,8 +433,7 @@ static void engine_on_frame(void) {
     if (ctx.gs->zoom_level > ctx.gs->zoom_max)
       ctx.gs->zoom_level = ctx.gs->zoom_max;
 
-    // 朝鼠标缩放 (RW Verse/CameraDriver.cs ZoomToMouse: 改前取鼠标世界点
-    // P0、改后取 P1, cam_pos += P0-P1)。仅本帧 zoom_level 实际变化且光标
+    // 朝鼠标缩放 (改前取鼠标世界点 P0、改后取 P1, cam_pos += P0-P1)。仅本帧 zoom_level 实际变化且光标
     // 不在被屏蔽 UI 区 (wheel_blocked: 侧栏/界面) 时锚定; 相机 controls
     // 被屏蔽时整块不执行。旧 ortho 求 P0、新 ortho 求 P1 (camera_set_ortho_
     // size 置 matrices_dirty, 下次取 VP 即重算, camera.c:128-133/175-195);
@@ -511,8 +511,8 @@ static void parse_args(int argc, char *argv[]) {
 // ---------------------------------------------------------------------------
 // Process singleton lock. Opt-in via Engine_Config.app_name. Enforces "no
 // two engine processes with the same app_name running simultaneously".
-// Motivated by an automation incident where an AI loop launched 14
-// concurrent blueprinter instances on the user's machine because nothing
+// Motivated by an automation incident where a loop launched 14 concurrent
+// instances of one consumer on the user's machine because nothing
 // prevented it. The fd is held until process exit; kernel auto-releases
 // flock on termination (including SIGKILL / crash) — this is not a leak.
 
@@ -656,6 +656,7 @@ Arc_Engine *arc_engine_create(const Engine_Config *cfg, int argc, char **argv) {
   }
   if (g_cfg.default_run_mode) g_run_mode = g_cfg.default_run_mode;
   if (g_cfg.master_volume > 0.0f) g_master_volume = g_cfg.master_volume;
+  else if (g_cfg.master_volume < 0.0f) g_master_volume = 0.0f;
 
   parse_args(argc, argv);
 

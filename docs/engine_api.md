@@ -133,3 +133,13 @@ the header used by these builds and has not received this local extension.
 
 `testbed/splat-neutral` 只选 core、gfx、splat 三块，用引擎自带的空 `splat_user.glsl`，场景全部在 `src/main.c` 里生成：一个 splat 球、一个 splat 方块、一个网格方盒、一块表面地面，一个太阳加一盏局部灯。`make test` 截图与 `expected/macos/scene.png` 比对，换一个太阳方位必须比对失败，并检查引擎源码和本次构建的着色器、脚本包、可执行文件里没有使用方的词。它也是"不带网格绑定能否链接"的检查：PNG 写出的实现现在只在 `bedrock/gfx/render.c` 里有一份。
 
+## 2026-12-11 清理：接口变动与迁移
+
+- **`Engine_Config.disable_stdin_eval`（新增）**：设为 true 后，标准输入的 `{"cmd":"eval"}` 行在 C 侧被拒绝并记一条错误日志，脚本收不到。默认 false，行为不变。
+- **`Engine_Config.master_volume`（语义补全）**：0 仍表示用引擎默认值 0.25；大于 0 是指定音量；小于 0 是静音。以前没有办法配置成静音。
+- **`graphics_set_compose_fx`（新增，`bindings/graphics_bindings.h`）**：`graphics.compose_layers` 的层带 `fx` 且第一个数不小于 0.5 时，把这四个数和每个像素交给使用方登记的函数。引擎里原来那套染色公式已移给使用方；带 `fx` 而没有登记函数会抛错。迁移：在 `on_init` 里登记自己的变换。
+- **`graphics.create_shader`（删除）**：连同 `bedrock/gfx/generic_shader.c` 和脚本里的 `Shader` 类、`ShaderDatabase.load` 一起删除。它声明的顶点属性是旧布局，没有调用者。迁移：使用方 Makefile 的源文件清单里去掉 `generic_shader.c`。
+- **`unified_mesh.mod_pack_apply`（删除）**：没有调用者。
+- **`bedrock/gfx/generated_shader_hlsl5.h`（删除）**：没有任何文件包含它。
+- **`on_post_mesh_render` 的调用位置**（只改了说明）：在精灵批之后、渲染队列 4000 以下的网格和实例化网格之后、4000 及以上的覆盖层之前；`engine_set_post_mesh_render_queue(rq)` 可以把它提前到队列 rq 处。
+

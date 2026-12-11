@@ -26,7 +26,7 @@ typedef struct {
     // constants so tests can keep the wide range.
     float    zoom_min;
     float    zoom_max;
-    // Mouse-anchored zoom (RW CameraDriver.cs ZoomToMouse): when set and the
+    // Mouse-anchored zoom: when set and the
     // zoom value actually changed this frame, cam_pos shifts so the world
     // point under the cursor stays fixed. Default off.
     int      zoom_to_cursor;
@@ -66,6 +66,7 @@ typedef struct {
     char *js_main_script_path;      // NULL => default
     uint64_t js_exec_timeout_us;    // 0 when configured => disabled; default 5,000,000 us
     bool js_exec_timeout_configured;
+    bool stdin_eval_disabled;       // Engine_Config.disable_stdin_eval
     JS_Runtime_Game_Bindings_Fn js_game_bindings_fn;
 
     // Engine-binding registrar invoked inside js_init_message_module

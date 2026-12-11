@@ -43,7 +43,9 @@ FrameStageCallbacks.register(
           "[boot-headless] PASS frames=" +
             String(framesAfterStartup) +
             " mem_used=" +
-            String(mem.memory_used_size),
+            String(mem.memory_used_size) +
+            " volume=" +
+            String(game.get_volume()),
         );
         app_quit(0);
       }

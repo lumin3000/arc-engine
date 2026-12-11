@@ -1,21 +1,21 @@
 # External Dependencies — Version Record
 
-Snapshot date: 2026-04-24 (arc-engine extraction from gunslinger)
+Snapshot date: 2026-12-11 (first recorded 2026-04-24, when the engine was extracted from its first consumer)
 
 ## Management
 
 | Library | Form | Pin |
 |---------|------|-----|
-| jtask | git submodule | `67f2659a085840b7b524581e5abed8a0d997e3ae` |
+| jtask | git submodule | `d956d54431dde9af2988113f5e712f685ce6a5c6` |
 | ltask | git submodule | `7c0123f71f9222a9e69831f74771ad1c1c2f0c8d` |
-| quickjs | git submodule | `eb63c1d1329dd38694d4dcb5a1bfb07c5da8b0c2` |
+| quickjs | git submodule | `e023c364bdd0c11f06aa0d953f207a97fa6ae9f0` |
+| ozz-animation | git submodule | `6cbdc790123aa4731d82e255df187b3a8a808256` (0.16.0) |
 | cimgui | source in-tree | 1.92.6 snapshot |
 | sokol | source in-tree | Oct 2025 snapshot |
 | stb | source in-tree | image 2.30 / ds 0.67 |
 | miniaudio | source in-tree | 0.11.25 (+ bundled stb_vorbis.c) |
 
-Submodule pins match arc-mapgen exactly (verified content-identical with
-gunslinger's copy-form before extraction).
+The pins are what `git submodule status` reports at the snapshot date.
 
 ## License Summary
 

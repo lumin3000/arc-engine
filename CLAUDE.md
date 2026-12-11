@@ -71,6 +71,7 @@ cd external/jtask && make MODE=release
 ## 变更通过条件
 
 提交到 arc-engine 的变更，必须通过：
+0. `testbed/run_all.sh` 全绿（引擎自己的测试项目，清单见 `testbed/catalog.json`）
 1. 所有现有消费者 `make` 成功
 2. 游戏行为无回归（视觉对照 + FrameProfiler 日志对照）
 3. 上述 grep 规则全部通过
