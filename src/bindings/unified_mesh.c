@@ -28,7 +28,6 @@ extern void stbi_image_free(void *ptr);
 
 #include "../../external/stb/stb_rect_pack.h"
 
-#define STB_IMAGE_WRITE_IMPLEMENTATION
 #include "../../external/stb/stb_image_write.h"
 
 #define MAX_UNIFIED_MESHES 1024

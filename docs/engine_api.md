@@ -129,3 +129,7 @@ the header used by these builds and has not received this local extension.
 - `artmesh_picture_draw(view, cam, dep, zr)`：清成透明后画一遍，在任何渲染通道之外调用。
 - `artmesh_picture_destroy`。
 
+## 测试项目 splat-neutral（2026-12-11）
+
+`testbed/splat-neutral` 只选 core、gfx、splat 三块，用引擎自带的空 `splat_user.glsl`，场景全部在 `src/main.c` 里生成：一个 splat 球、一个 splat 方块、一个网格方盒、一块表面地面，一个太阳加一盏局部灯。`make test` 截图与 `expected/macos/scene.png` 比对，换一个太阳方位必须比对失败，并检查引擎源码和本次构建的着色器、脚本包、可执行文件里没有使用方的词。它也是"不带网格绑定能否链接"的检查：PNG 写出的实现现在只在 `bedrock/gfx/render.c` 里有一份。
+

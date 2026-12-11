@@ -48,10 +48,9 @@
 #define STB_TRUETYPE_IMPLEMENTATION
 #include "../../../external/stb/stb_truetype.h"
 
-#ifdef ODIN_OS_WINDOWS
+// The one copy of the PNG writer: the screenshot code and the mesh bindings link against it.
 #define STB_IMAGE_WRITE_IMPLEMENTATION
-#include "../../external/stb/stb_image_write.h"
-#endif
+#include "../../../external/stb/stb_image_write.h"
 
 #include <assert.h>
 #include <stdarg.h>

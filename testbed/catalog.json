@@ -33,6 +33,14 @@
       "windowed": true,
       "estimated_seconds": 2,
       "description": "The mesh-anim scene in a 640x360 Metal window with the actor's pose held: the screenshot must match expected/macos/scene.png, and a different pose must not"
+    },
+    {
+      "name": "splat-neutral",
+      "dir": "splat-neutral",
+      "modules": ["core", "gfx", "splat"],
+      "windowed": true,
+      "estimated_seconds": 2,
+      "description": "The splat module with the engine's own empty splat_user.glsl in a 640x360 Metal window: a sphere and a cube of splats, an art mesh box and an art surface ground under the sun and one local light. The screenshot must match expected/macos/scene.png, another sun must not, and the engine sources and this build's shader, script bundle and binary must hold no consumer vocabulary"
     }
   ]
 }
