@@ -9,7 +9,7 @@ if (!engineScriptsDir || !projectScriptsDir || !outFile) {
   );
 }
 
-// Core-only engine scripts: excludes colony (tick/*, bedrock/05..08) and sprite2d (render/*).
+// Core-only engine scripts: excludes colony (colony/*) and sprite2d (render/*).
 const coreEngineFiles = [
   "bedrock/00_time.ts",
   "bedrock/00_types.ts",

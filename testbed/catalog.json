@@ -40,6 +40,15 @@
       "description": "The mesh-anim scene in a 640x360 Metal window with the actor's pose held: the screenshot must match expected/macos/scene.png, and a different pose must not"
     },
     {
+      "name": "sprite-ui",
+      "dir": "sprite-ui",
+      "modules": ["core", "gfx", "sprite2d", "text", "imgui", "input"],
+      "windowed": true,
+      "tier": "slow",
+      "budget_seconds": 10,
+      "description": "The 2D pipeline on its own, built from modules.mk and the module entry table with the engine's stub user_fragment.glsl: 72 sprite-batch rectangles, one line of SDF text and one ImGui window in a 640x360 Metal window on the fixed frame clock. The screenshot must match expected/macos/scene.png; the bundle must hold no colony scripts and the binary no splat"
+    },
+    {
       "name": "splat-neutral",
       "dir": "splat-neutral",
       "modules": ["core", "gfx", "splat"],

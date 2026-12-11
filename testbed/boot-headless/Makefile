@@ -183,29 +183,32 @@ workdir: $(BUNDLE)
 
 test: all
 	@mkdir -p $(BUILD_DIR)/logs
-	@echo "[boot-headless] 1/8 verifying bundle excludes colony framework and binary excludes graphics_bindings..."
+	@echo "[boot-headless] 1/9 verifying bundle excludes colony framework and binary excludes graphics_bindings..."
 	@python3 -c 'import pathlib, subprocess, sys; b = pathlib.Path("$(BUNDLE)").read_text("utf-8"); assert "TickManager" not in b and "TickScheduler" not in b, "colony symbols leaked into boot-headless bundle"; syms = subprocess.check_output(["nm", "$(TARGET)"], text=True); assert "graphics_upload_queued_file_textures" not in syms, "graphics_bindings leaked into boot-headless binary"'
-	@echo "[boot-headless] 2/8 running 120 frames (normal mode)..."
+	@echo "[boot-headless] 2/9 running 120 frames (normal mode)..."
 	@cd $(WORKDIR) && ARC_HEADLESS_HZ=1000 ../boot_headless > ../logs/run_normal.log 2>&1
 	@python3 -c 'import pathlib; t = pathlib.Path("$(BUILD_DIR)/logs/run_normal.log").read_text("utf-8", errors="replace"); assert "[boot-headless] PASS frames=120" in t, f"missing PASS marker in run_normal.log:\n{t}"'
-	@echo "[boot-headless] 3/8 running 120 frames (verbose -v mode, verifying F6 diag.memoryUsage)..."
+	@echo "[boot-headless] 3/9 running 120 frames (verbose -v mode, verifying F6 diag.memoryUsage)..."
 	@cd $(WORKDIR) && ARC_HEADLESS_HZ=1000 ../boot_headless -v > ../logs/run_verbose.log 2>&1
 	@python3 -c 'import pathlib; t = pathlib.Path("$(BUILD_DIR)/logs/run_verbose.log").read_text("utf-8", errors="replace"); assert "[boot-headless] PASS frames=120" in t, f"missing PASS marker in run_verbose.log:\n{t}"; assert "[RTT] Frame 60 |" in t and "Mem:" in t, f"missing verbose RTT/Mem log in run_verbose.log:\n{t}"; assert "mainthread_run failed" not in t and "SCRIPT_ERROR" not in t, f"unexpected error in run_verbose.log:\n{t}"'
-	@echo "[boot-headless] 4/8 verifying clean non-zero exit on startup error (--mode fail)..."
+	@echo "[boot-headless] 4/9 verifying clean non-zero exit on startup error (--mode fail)..."
 	@set +e; cd $(WORKDIR) && ARC_HEADLESS_HZ=1000 ../boot_headless --mode fail > ../logs/run_fail.log 2>&1; rc=$$?; set -e; \
 	  if [ "$$rc" -eq 0 ]; then echo "expected non-zero exit on --mode fail, got 0" >&2; exit 1; fi
 	@python3 -c 'import pathlib; t = pathlib.Path("$(BUILD_DIR)/logs/run_fail.log").read_text("utf-8", errors="replace"); assert "intentional startup failure test" in t, f"missing failure message in run_fail.log:\n{t}"'
-	@echo "[boot-headless] 5/8 verifying ~5s timeout interrupt and non-zero exit on infinite-loop service (--mode timeout, F4)..."
+	@echo "[boot-headless] 5/9 verifying ~5s timeout interrupt and non-zero exit on infinite-loop service (--mode timeout, F4)..."
 	@python3 -c 'import os, pathlib, subprocess, time; t0 = time.monotonic(); r = subprocess.run(["../boot_headless", "--mode", "timeout"], cwd="$(WORKDIR)", env=dict(os.environ, ARC_HEADLESS_HZ="120"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=15); dt = time.monotonic() - t0; pathlib.Path("$(BUILD_DIR)/logs/run_timeout.log").write_text(r.stdout, "utf-8"); print(f"[boot-headless] --mode timeout exited rc={r.returncode} in {dt:.2f}s"); assert r.returncode != 0, f"expected non-zero exit on timeout, got {r.returncode}\n{r.stdout}"; assert 4.0 <= dt <= 12.0, f"expected ~5s timeout duration, got {dt:.2f}s\n{r.stdout}"; assert "[TIMEOUT]" in r.stdout, f"missing [TIMEOUT] in run_timeout.log:\n{r.stdout}"'
-	@echo "[boot-headless] 6/8 stdin eval runs by default and is refused with Engine_Config.disable_stdin_eval (F13)..."
+	@echo "[boot-headless] 6/9 stdin eval runs by default and is refused with Engine_Config.disable_stdin_eval (F13)..."
 	@cd $(WORKDIR) && printf '{"cmd":"eval","js":"6*7"}\n' | ARC_HEADLESS_HZ=1000 ../boot_headless > ../logs/run_eval_on.log 2>&1
 	@cd $(WORKDIR) && printf '{"cmd":"eval","js":"6*7"}\n' | BOOT_DISABLE_STDIN_EVAL=1 ARC_HEADLESS_HZ=1000 ../boot_headless > ../logs/run_eval_off.log 2>&1
 	@python3 -c 'import pathlib; on = pathlib.Path("$(BUILD_DIR)/logs/run_eval_on.log").read_text("utf-8", errors="replace"); off = pathlib.Path("$(BUILD_DIR)/logs/run_eval_off.log").read_text("utf-8", errors="replace"); done = "[render] stdin eval \u2192 42"; refused = "[stdin] eval refused: disabled by Engine_Config.disable_stdin_eval"; assert done in on and refused not in on, f"eval did not run by default:\n{on[-3000:]}"; assert refused in off and "stdin eval" not in off.replace(refused, ""), f"eval was not refused:\n{off[-3000:]}"; assert "[boot-headless] PASS frames=120" in on and "[boot-headless] PASS frames=120" in off'
-	@echo "[boot-headless] 7/8 Engine_Config.master_volume: 0 keeps the default, a negative value is silence (F15)..."
+	@echo "[boot-headless] 7/9 Engine_Config.master_volume: 0 keeps the default, a negative value is silence (F15)..."
 	@cd $(WORKDIR) && BOOT_MASTER_VOLUME=-1 ARC_HEADLESS_HZ=1000 ../boot_headless > ../logs/run_volume_off.log 2>&1
 	@cd $(WORKDIR) && BOOT_MASTER_VOLUME=0.6 ARC_HEADLESS_HZ=1000 ../boot_headless > ../logs/run_volume_set.log 2>&1
 	@python3 -c 'import pathlib, re; read = lambda n: re.search(r"PASS frames=120 .* volume=(\S+)", pathlib.Path("$(BUILD_DIR)/logs/" + n).read_text("utf-8", errors="replace")); got = [float(read(n).group(1)) for n in ("run_normal.log", "run_volume_off.log", "run_volume_set.log")]; assert got[0] == 0.25 and got[1] == 0.0 and abs(got[2] - 0.6) < 1e-6, f"volumes default/negative/0.6 = {got}"; print(f"[boot-headless]   volumes default/negative/0.6 = {got}")'
-	@echo "[boot-headless] 8/8 checking bedrock isolation from the binding layer (F7)..."
+	@echo "[boot-headless] 8/9 fixed frame clock: ARC_FIXED_FRAME_SECONDS=0.016 makes elapsed time the frame number times 0.016..."
+	@cd $(WORKDIR) && ARC_FIXED_FRAME_SECONDS=0.016 ARC_HEADLESS_HZ=1000 ../boot_headless > ../logs/run_fixed_clock.log 2>&1
+	@python3 -c 'import pathlib, re; m = re.search(r"PASS frames=120 .* engine_frame=(\d+) elapsed=(\S+)", pathlib.Path("$(BUILD_DIR)/logs/run_fixed_clock.log").read_text("utf-8", errors="replace")); n, t = int(m.group(1)), float(m.group(2)); assert n >= 120 and abs(t - n * 0.016) < 1e-9, f"frame {n}: elapsed {t}, expected {n * 0.016}"; print(f"[boot-headless]   frame {n}: elapsed {t}")'
+	@echo "[boot-headless] 9/9 checking bedrock isolation from the binding layer (F7)..."
 	@python3 ../check_bedrock_isolation.py $(ENGINE_SRC)
 	@echo "[boot-headless] ALL CHECKS PASSED"
 

@@ -16,9 +16,15 @@
 
 #include "quickjs.h"
 
-// Register the full set of engine bindings. Called for each jtask worker
-// context as well as the bootstrap context. Matches the prior inline
-// sequence at the tail of js_init_message_module.
+struct Arc_Module;
+
+// The entry table (bedrock/engine_module.h) of the modules this build
+// selected in ARC_MODULES; NULL-terminated. Pass it as Engine_Config.modules.
+const struct Arc_Module *const *arc_selected_modules(void);
+
+// Register the bindings of every selected module. Called for each jtask worker
+// context as well as the bootstrap context. Consumers that set
+// Engine_Config.modules do not need to pass this.
 void arc_register_main_js_bindings(JSContext *ctx);
 
 // Register the subset of bindings that render_service's private context

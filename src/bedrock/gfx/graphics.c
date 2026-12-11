@@ -8,6 +8,7 @@
 #include "render.h"
 #include "render_diagnostics.h"
 #include "../engine_asset.h"
+#include "../engine_state.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -450,7 +451,7 @@ void graphics_submit_meshes(void) {
 
     memset(sd.params, 0, sizeof(Vec4));
 
-    sd.params[0] = (float)seconds_since_init();
+    sd.params[0] = (float)engine_draw_time();
 
     sd.params[1] = engine_get_world_inv_size();
 
@@ -575,7 +576,7 @@ int graphics_submit_meshes_range_count(int rq_min, int rq_max, bool clear_after,
     memcpy(sd.col_override_2, mat->color_two, sizeof(Vec4));
     memset(sd.params, 0, sizeof(Vec4));
 
-    sd.params[0] = (float)seconds_since_init();
+    sd.params[0] = (float)engine_draw_time();
 
     sd.params[1] = engine_get_world_inv_size();
     memcpy(sd.params_2, mat->params, sizeof(Vec4));

@@ -9,6 +9,9 @@
 #   OUTPUT_FILE=<path>         (e.g. ./build/game_service.js)
 #
 # Optional:
+#   ENGINE_SCRIPT_DIRS="bedrock config"  engine script directories to bundle, in
+#                                   order (ARC_ENGINE_SCRIPT_DIRS from modules.mk).
+#                                   Default: bedrock render colony config.
 #   DUP_ALLOWLIST="sym1 sym2 ..."   symbols allowed to be defined in multiple
 #                                   files (defensive-initialization pattern).
 #   C_SRC_DIR=<path>                directory to scan for duplicate C functions.
@@ -22,7 +25,7 @@
 #                                       many top-level dirs).
 #
 # Module load order is:
-#   ENGINE bedrock / render / tick / config
+#   ENGINE bedrock / render / colony / config (or ENGINE_SCRIPT_DIRS)
 #   GAME bedrock (if present) / render (if present)
 #   GAME_TOPLEVEL_DIRS in declared order
 #   scripts/game/* subdirs (sorted alphabetically, _ prefix excluded)
@@ -77,8 +80,10 @@ bundle_dir() {
     done
 }
 
-# Engine modules (order matters)
-for sub in bedrock render tick config; do
+# Engine script directories (order matters). A consumer that selects modules
+# passes ENGINE_SCRIPT_DIRS="$(ARC_ENGINE_SCRIPT_DIRS)" from modules.mk; without
+# it every directory is bundled.
+for sub in ${ENGINE_SCRIPT_DIRS:-bedrock render colony config}; do
     bundle_dir "engine/$sub" "$ENGINE_SCRIPTS_DIR/$sub"
 done
 

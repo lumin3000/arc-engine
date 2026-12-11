@@ -7,7 +7,7 @@ if (!engineScriptsDir || !projectScriptsDir || !outFile) {
   throw new Error("usage: node bundle.mjs <engineScriptsDir> <projectScriptsDir> <outFile>");
 }
 
-// Core-only engine scripts: excludes colony (tick/*, bedrock/05..08) and sprite2d (render/*).
+// Core-only engine scripts: excludes colony (colony/*) and sprite2d (render/*).
 // The project script calls the graphics binding directly.
 const coreEngineFiles = [
   "bedrock/00_time.ts",

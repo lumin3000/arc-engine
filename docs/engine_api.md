@@ -143,3 +143,17 @@ the header used by these builds and has not received this local extension.
 - **`bedrock/gfx/generated_shader_hlsl5.h`（删除）**：没有任何文件包含它。
 - **`on_post_mesh_render` 的调用位置**（只改了说明）：在精灵批之后、渲染队列 4000 以下的网格和实例化网格之后、4000 及以上的覆盖层之前；`engine_set_post_mesh_render_queue(rq)` 可以把它提前到队列 rq 处。
 
+## 模块清单和模块入口表（2026-12-11）
+
+使用方在 Makefile 里写 `ARC_MODULES := core gfx ...` 再 `include $(ENGINE_DIR)/modules.mk`，得到要编译的源文件、着色器规则、要打包的脚本目录和 `-DARC_MODULE_<名字>` 编译开关。变量和着色器规则的用法写在 `modules.mk` 开头；最小的例子是 `testbed/sprite-ui/Makefile`。
+
+- 模块：core、gfx、sprite2d、text、imgui、input、audio、splat、anim、noise、colony、headless。选了某个模块却没选它依赖的模块，清单报错停下。
+- 内核目前仍直接调用 gfx、sprite2d、text、imgui、input、audio 的宿主代码，所以这六个模块的宿主源文件对所有使用方都编译；选不选它们只决定脚本绑定、脚本目录和编译开关。splat、anim、noise、headless 不选就完全不编译。
+- 模块入口表：`bedrock/engine_module.h` 的 `Arc_Module`，四个可选函数指针（初始化、关闭、注册绑定、帧开始前）。`bindings/common_bindings.h` 的 `arc_selected_modules()` 返回本次构建选中的模块的表。使用方把它填进 `Engine_Config.modules`，内核按表给每个脚本上下文装绑定，并在每个渲染帧开始前调用各模块的帧前函数。
+- `Engine_Config.fixed_frame_seconds`：固定帧时钟，0 为墙钟。大于 0 时第 N 帧的 `delta_t` 等于该值，已过时间等于 N 乘以该值，着色器时间参数跟随同一个时钟。环境变量 `ARC_FIXED_FRAME_SECONDS` 覆盖配置，非法值拒绝启动。
+
+### 迁移说明
+
+- **脚本目录**：殖民框架脚本移到 `scripts/colony/`。`scripts/tick/*` 变为 `scripts/colony/tick/*`；`scripts/bedrock/05_current.ts`、`06_root.ts`、`07_game.ts`、`08_find.ts` 和 `scripts/render/13_camera_driver.ts` 移到 `scripts/colony/`；`IntVec3`、`CellRect` 从 `scripts/bedrock/00_types.ts` 拆到 `scripts/colony/00_cell_types.ts`。打包顺序是 bedrock、render、colony、config。用 `build_game_service.sh.template` 的使用方不传 `ENGINE_SCRIPT_DIRS` 时仍打包全部目录，行为不变；按路径引用这些文件的工具要改路径。
+- **帧前回调**：`Arc_Engine_State.before_render_frame_hook` 删除，改为模块入口表的帧前函数。`js_init_graphics_module` 不再自己登记贴图上传。传 `arc_register_main_js_bindings` 或 `Engine_Config.modules = arc_selected_modules()` 的使用方不用改；自己逐个调用 `js_init_*_module` 的使用方要在 `Engine_Config.modules` 里给出带 `before_frame = graphics_upload_queued_file_textures` 的条目（例子见 `testbed/mesh-anim/src/main.c`）。
+- **不用清单的旧构建**：编译 `common_bindings.c` 时一个 `ARC_MODULE_*` 开关都没有，按全部模块处理。

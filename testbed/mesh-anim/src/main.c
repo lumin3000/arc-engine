@@ -1,4 +1,5 @@
 #include "bedrock/engine_main.h"
+#include "bedrock/engine_module.h"
 #include "bedrock/engine_host.h"
 #include "bedrock/gfx/camera.h"
 #include "bedrock/ozz/ozzutil.h"
@@ -254,6 +255,11 @@ static void mesh_anim_register_bindings(JSContext *js_ctx) {
   JS_FreeValue(js_ctx, global);
 }
 
+// This project registers its bindings by hand, so it also hands the kernel the
+// gfx module's per-frame texture upload.
+static const Arc_Module mesh_anim_gfx = {.name = "gfx", .before_frame = graphics_upload_queued_file_textures};
+static const Arc_Module *const mesh_anim_modules[] = {&mesh_anim_gfx, NULL};
+
 int main(int argc, char *argv[]) {
   Engine_Config cfg = {
       .window_title = "mesh-anim",
@@ -267,6 +273,7 @@ int main(int argc, char *argv[]) {
       .on_pre_pass_render = actor_update,
       .on_post_mesh_render = actor_draw,
       .on_cleanup = actor_release,
+      .modules = mesh_anim_modules,
       .register_main_js_bindings = mesh_anim_register_bindings,
       .register_render_js_bindings = mesh_anim_register_bindings,
   };

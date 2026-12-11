@@ -100,10 +100,9 @@ typedef struct {
     // render queue at which the 0-4000 band is split around post_mesh_render_hook (0 = after the band)
     int post_mesh_render_queue;
 
-    // Optional pre-frame GPU upload hook invoked on the render thread at the
-    // beginning of js_message_render_frame (before core_render_frame_start).
-    // Returns false on upload failure. Registered by graphics module init.
-    bool (*before_render_frame_hook)(void);
+    // NULL-terminated module entry table (engine_module.h), or NULL. Set once
+    // through arc_engine_use_modules before any service thread exists.
+    const struct Arc_Module *const *modules;
 } Arc_Engine_State;
 
 // Returns the singleton. Never NULL. Storage is in engine_main.c.
@@ -115,6 +114,10 @@ extern Core_Context ctx;
 extern int   window_w;
 extern int   window_h;
 extern float g_master_volume;
+
+// Seconds on the clock that drives time-dependent drawing: the frame clock
+// when Engine_Config.fixed_frame_seconds is in effect, the wall clock otherwise.
+double engine_draw_time(void);
 
 char **app_get_argv(void);
 int    app_get_argc(void);

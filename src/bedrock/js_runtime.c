@@ -2,6 +2,7 @@
 #include "js_runtime.h"
 #include "js_runtime_internal.h"
 #include "engine_main.h"
+#include "engine_module.h"
 #include "engine_state.h"
 #include "../log.h"
 #include "jtask.h"
@@ -363,6 +364,8 @@ static void do_inject_render_modules(JSContext *ctx) {
 
   Engine_JS_Bindings_Registrar render_registrar =
       arc_engine_state()->js_render_bindings_registrar;
+  if (!render_registrar && arc_engine_modules())
+    render_registrar = arc_engine_register_module_bindings;
   if (!render_registrar) {
     LOG_ERROR("[JSRuntime] render_bindings_registrar not set; "
               "render_service context will have no engine bindings\n");
@@ -560,9 +563,9 @@ static JSValue js_message_render_frame(JSContext *ctx, JSValueConst self,
   js_runtime_assert_render_thread();
   if (argc != 1 || !JS_IsFunction(ctx, argv[0]))
     return JS_ThrowTypeError(ctx, "render_frame requires a callback");
-  bool (*before_frame)(void) = arc_engine_state()->before_render_frame_hook;
-  if (before_frame && !before_frame())
-    return JS_ThrowInternalError(ctx, "Failed to upload queued material texture");
+  for (const Arc_Module *const *m = arc_engine_modules(); m && *m; m++)
+    if ((*m)->before_frame && !(*m)->before_frame())
+      return JS_ThrowInternalError(ctx, "module '%s' failed before the frame", (*m)->name);
   core_render_frame_start();
   JSValue result = JS_Call(ctx, argv[0], JS_UNDEFINED, 0, NULL);
   core_render_frame_end();
@@ -671,6 +674,8 @@ int js_init_message_module(JSContext *ctx) {
       arc_engine_state()->js_main_bindings_registrar;
   if (main_registrar) {
     main_registrar(ctx);
+  } else if (arc_engine_modules()) {
+    arc_engine_register_module_bindings(ctx);
   } else {
     LOG_ERROR("[JSRuntime] js_main_bindings_registrar not set — "
               "worker ctx '%s' will be missing engine globals\n",
@@ -831,7 +836,6 @@ void js_runtime_shutdown(void) {
   g_render_ctx_modules_initialized = g_mod_scripts_loaded = 0;
   atomic_store(&g_render_service_ready, 0);
   g_bootstrap_ctx = NULL;
-  arc_engine_state()->before_render_frame_hook = NULL;
   JS_SetErrorCallback(NULL);
 
   if (g_context) {

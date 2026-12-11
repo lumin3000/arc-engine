@@ -3,6 +3,7 @@
 #include "engine_host.h"
 
 #include "engine_main.h"
+#include "engine_module.h"
 #ifdef ARC_HEADLESS
 #include "engine_headless.h"
 #include "platform_path.h"
@@ -121,6 +122,12 @@ bool engine_frame_rate_allow(void) {
   return true;
 }
 
+static double s_fixed_frame_seconds = 0.0;
+
+double engine_draw_time(void) {
+  return s_fixed_frame_seconds > 0.0 ? ctx.gs->game_time_elapsed : seconds_since_init();
+}
+
 int window_w = DEFAULT_WINDOW_WIDTH;
 int window_h = DEFAULT_WINDOW_HEIGHT;
 int g_log_level = LOG_LEVEL_NORMAL;
@@ -140,6 +147,19 @@ static Arc_Engine_State g_engine_state = {0};
 static Engine_Config    g_cfg = {0};
 
 Arc_Engine_State *arc_engine_state(void) { return &g_engine_state; }
+
+const Arc_Module *const *arc_engine_use_modules(const Arc_Module *const *table) {
+  if (!g_engine_state.modules) g_engine_state.modules = table;
+  return g_engine_state.modules;
+}
+
+const Arc_Module *const *arc_engine_modules(void) { return g_engine_state.modules; }
+
+void arc_engine_register_module_bindings(JSContext *js_ctx) {
+  const Arc_Module *const *m = g_engine_state.modules;
+  for (; m && *m; m++)
+    if ((*m)->register_bindings) (*m)->register_bindings(js_ctx);
+}
 
 char **app_get_argv(void) { return g_engine_state.saved_argv; }
 int    app_get_argc(void) { return g_engine_state.saved_argc; }
@@ -190,6 +210,23 @@ static void engine_on_init(void) {
              s_frame_cap_env >= 0 ? "env ARC_FRAME_CAP"
                  : s_frame_cap_setting > 0 ? "config" : "none");
   }
+
+  s_fixed_frame_seconds = g_cfg.fixed_frame_seconds > 0.0 ? g_cfg.fixed_frame_seconds : 0.0;
+  const char *ff_env = getenv("ARC_FIXED_FRAME_SECONDS");
+  if (ff_env != NULL) {
+    char *end = NULL;
+    double v = strtod(ff_env, &end);
+    if (end == ff_env || *end != '\0' || !(v >= 0.0) || v > 1.0) {
+      fprintf(stderr,
+              "[engine] FATAL: ARC_FIXED_FRAME_SECONDS must be a number of "
+              "seconds from 0 to 1 (got '%s')\n",
+              ff_env);
+      exit(1);
+    }
+    s_fixed_frame_seconds = v;
+  }
+  if (s_fixed_frame_seconds > 0.0)
+    LOG_INFO("[engine] fixed frame clock: %.9g s per frame\n", s_fixed_frame_seconds);
 
   _game_state.cam_pos[0] = g_cfg.camera_initial_pos[0];
   _game_state.cam_pos[1] = g_cfg.camera_initial_pos[1];
@@ -247,6 +284,10 @@ static void engine_on_init(void) {
   if (g_cfg.on_register_js_bindings) {
     js_runtime_set_game_bindings_registrar(g_cfg.on_register_js_bindings);
   }
+
+  if (g_cfg.modules) arc_engine_use_modules(g_cfg.modules);
+  for (const Arc_Module *const *m = g_cfg.modules; m && *m; m++)
+    if ((*m)->init) (*m)->init();
 
   LOG_INFO("[engine] init js_runtime\n");
   if (js_runtime_init() < 0) {
@@ -324,6 +365,10 @@ static void engine_on_frame(void) {
 
   double now = seconds_since_init();
   double dt = now - g_engine_state.last_frame_time;
+  if (s_fixed_frame_seconds > 0.0) {
+    now = (double)(ctx.gs->ticks + 1) * s_fixed_frame_seconds;
+    dt = s_fixed_frame_seconds;
+  }
   g_engine_state.last_frame_time = now;
   if (dt > MIN_FRAME_TIME) dt = MIN_FRAME_TIME;
 
@@ -476,6 +521,12 @@ static void engine_on_frame(void) {
 
 static void engine_on_cleanup(void) {
   js_runtime_shutdown();
+  if (g_cfg.modules) {
+    int n = 0;
+    while (g_cfg.modules[n]) n++;
+    while (n-- > 0)
+      if (g_cfg.modules[n]->shutdown) g_cfg.modules[n]->shutdown();
+  }
   if (g_cfg.on_cleanup) g_cfg.on_cleanup();
   stdin_reader_shutdown();
   sound_shutdown();

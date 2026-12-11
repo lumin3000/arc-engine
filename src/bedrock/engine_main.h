@@ -6,6 +6,8 @@
 #include "quickjs.h"
 #include <stdbool.h>
 
+struct Arc_Module;
+
 // Engine entry point. Called by the game's main(). The engine owns the
 // sapp_run loop, init/frame/cleanup/event callbacks, argument parsing,
 // camera controls, stdin command handling, audio updates, and
@@ -60,6 +62,14 @@ typedef struct {
     // var overrides this at startup (invalid values are fatal); see
     // engine_main.c.
     int frame_cap_fps;
+
+    // Fixed frame clock in seconds per frame, for reproducible runs. 0 (the
+    // default) reads the wall clock. With a value > 0, frame N (counted from 1)
+    // sees delta_t equal to this value and an elapsed time of N times this
+    // value, however long the frame really took; shader time follows the same
+    // clock. The ARC_FIXED_FRAME_SECONDS env var overrides this at startup
+    // (invalid values are fatal).
+    double fixed_frame_seconds;
 
     // Per-resume JavaScript execution timeout budget in milliseconds, enforced
     // on both the bootstrap runtime and every jtask service runtime.
@@ -121,19 +131,27 @@ typedef struct {
     // backdrop of the frame. NULL = no-op.
     void (*on_pass_begin_render)(void);
 
+    // Module entry table for the modules this consumer selected in its
+    // ARC_MODULES (modules.mk); pass arc_selected_modules() from
+    // common_bindings.h. With a table and no registrar below, the kernel
+    // installs the bindings of exactly these modules into every JSContext.
+    // NULL keeps the registrar-only behaviour.
+    const struct Arc_Module *const *modules;
+
     // Installs engine-provided JS bindings into each JSContext. jtask
     // weak-links js_init_message_module and calls it for every worker
     // ctx plus the bootstrap ctx, and the engine invokes this registrar
     // inside js_init_message_module. Consumers typically pass
     // arc_register_main_js_bindings from common_bindings.h.
-    // Required — js_init_message_module logs an error if NULL and the
-    // worker will see no engine globals.
+    // Required unless .modules is set — with neither, js_init_message_module
+    // logs an error and the worker will see no engine globals.
     void (*register_main_js_bindings)(JSContext *js_ctx);
 
     // Installs engine-provided JS bindings into the render_service
     // worker ctx after service creation (do_inject_render_modules).
     // Consumers typically pass arc_register_render_js_bindings from
-    // common_bindings.h. Required for render_service to render.
+    // common_bindings.h. Required for render_service to render unless
+    // .modules is set.
     void (*register_render_js_bindings)(JSContext *js_ctx);
 
     // Invoked INSIDE js_runtime_init() — after engine JS bindings are

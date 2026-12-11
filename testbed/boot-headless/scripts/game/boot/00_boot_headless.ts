@@ -45,7 +45,11 @@ FrameStageCallbacks.register(
             " mem_used=" +
             String(mem.memory_used_size) +
             " volume=" +
-            String(game.get_volume()),
+            String(game.get_volume()) +
+            " engine_frame=" +
+            String(game.get_state().ticks) +
+            " elapsed=" +
+            String(game.get_state().time),
         );
         app_quit(0);
       }

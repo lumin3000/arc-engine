@@ -18,7 +18,7 @@ src/bindings/        JS→C 通用绑定（batch/draw/graphics/input/font/imgui/
 src/shader/          GLSL 着色器源
 scripts/bedrock/     引擎 JS 骨架（time/types/loader/game/find/startup ...）
 scripts/render/      渲染封装
-scripts/tick/        tick 系统
+scripts/colony/      殖民模拟框架（格子类型、会话与引用、tick 系统），colony 模块
 scripts/rt/          jtask 服务（start/loader/render）
 testbed/             引擎自己的测试项目（见下）
 external/            第三方依赖
@@ -38,7 +38,9 @@ git submodule add git@github.com:lumin3000/arc-engine.git external/arc-engine
 - `scripts/game/<name>/` 游戏专属 JS 逻辑
 - `res/` `data/` 资源
 
-公开接口见 [docs/engine_api.md](docs/engine_api.md)；最小的可运行例子是 `testbed/boot-headless`。
+引擎按模块编译：使用方在 Makefile 里写 `ARC_MODULES := core gfx ...` 并 `include` 引擎根的 `modules.mk`，在 `Engine_Config.modules` 里传 `arc_selected_modules()`。模块名、依赖和各变量见 `modules.mk` 开头和 [docs/engine_api.md](docs/engine_api.md) 的"模块清单和模块入口表"一节。
+
+公开接口见 [docs/engine_api.md](docs/engine_api.md)；最小的可运行例子是 `testbed/boot-headless`，用模块清单构建的例子是 `testbed/sprite-ui`。
 
 ## 测试项目
 
