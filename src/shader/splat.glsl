@@ -14,12 +14,44 @@
 //              drawn by splats with an own palette is resolved against that palette.
 //   blit     — nearest-neighbour copy of a target into a viewport.
 //
+// Extension points: splat_user.glsl supplies the hooks named splat_user_* that the stages below
+// call at fixed places. The file in this directory leaves every result as the engine made it. A
+// consumer copies splat.glsl and its own splat_user.glsl into a build directory and compiles the
+// copy, so @include finds the consumer's file.
+//
 // Pixel coordinates in every pass are "y-up": row 0 is the lowest screen row. Storage rows
 // differ per backend (origin_top_left), so passes convert with u_flip where they address
 // texels or compute ordered-dither phases.
 
 @ctype mat4 Splat_Mat4
 @ctype vec4 Splat_Vec4
+
+// Material classes: what a geometry pass writes to the surface buffer (.w) for the lighting pass
+// of the resolve. The lighting pass treats every user class as plain; what sets one apart is up
+// to the hooks of splat_user.glsl.
+@block splat_material
+const float SPLAT_MATERIAL_PAINTED_MIN = 0.5;   // below: left unlit. [0.5, 1): painted detail, which keeps its
+const float SPLAT_MATERIAL_PAINTED_MAX = 0.999; // own values the more the nearer it is to 0.5
+const float SPLAT_MATERIAL_PLAIN = 1.0;         // lit through the palette ramp nearest its colour
+const float SPLAT_MATERIAL_USER_A = 1.5;        // user classes A and B: each is the open interval
+const float SPLAT_MATERIAL_USER_A_MIN = 1.35;   // between its MIN and MAX
+const float SPLAT_MATERIAL_USER_A_MAX = 1.65;
+const float SPLAT_MATERIAL_USER_B = 1.75;
+const float SPLAT_MATERIAL_USER_B_MIN = 1.65;
+const float SPLAT_MATERIAL_USER_B_MAX = 1.95;
+const float SPLAT_MATERIAL_RAMP_FIRST = 2.0;    // 2..65: palette ramp (value - 2); the fraction is its reference stop
+const float SPLAT_MATERIAL_USER_C = 125.0;      // user classes C and D
+const float SPLAT_MATERIAL_USER_D = 126.0;
+const float SPLAT_MATERIAL_EMISSIVE = 127.0;    // left unlit
+// Vertex tags of the art mesh (colour alpha * 255) in this range are read by splat_user.glsl.
+const float SPLAT_MESH_TAG_USER_FIRST = 248.0;
+const float SPLAT_MESH_TAG_USER_LAST = 254.0;
+// Surface kinds of the art surface (material byte 0) the engine draws itself; the rest are the user's.
+const int SPLAT_SURFACE_KIND_CUTOUT = 14;       // the face is cut to the alpha of its atlas tile
+const int SPLAT_SURFACE_KIND_SMOOTH = 15;       // dark.rgb carries a model-space normal
+@end
+
+@include splat_user.glsl
 
 @block local_light_inputs
 @image_sample_type lamp_cells unfilterable_float
@@ -201,6 +233,7 @@ in vec4 a_cov1;  // c11 c12 c22 kind
 #if defined(ART_POST) || defined(SOFT_LAYER)
 in vec4 a_material;
 #endif
+@include_block splat_material
 // Everything the fragment stage needs is constant per splat (flat): the fragment's offset from
 // the centre is formed from gl_FragCoord there, so a view moved by whole pixels reproduces
 // every fragment bit for bit.
@@ -248,7 +281,7 @@ void main() {
     mat3 cov=mat3(a_cov0.xyz,vec3(a_cov0.y,a_cov1.xy),vec3(a_cov0.z,a_cov1.yz));
     vec3 normal=a_material.w>0.0?unpack_normal(a_material.w):surface_normal(cov,vec3(view[0][2],view[1][2],view[2][2]));
     vec3 vn=mat3(view)*normal;
-    v_receiver=vec4(vn.z<0.0?-vn.xy:vn.xy,0,flame>0.0 ? 127.0 : 1.0+a_material.x+(a_material.x>0.0 ? .125*(1.0+a_material.y) : 0.0));
+    v_receiver=vec4(vn.z<0.0?-vn.xy:vn.xy,0,flame>0.0 ? SPLAT_MATERIAL_EMISSIVE : SPLAT_MATERIAL_PLAIN+a_material.x+(a_material.x>0.0 ? .125*(1.0+a_material.y) : 0.0));
 #endif
 }
 @end
@@ -741,18 +774,8 @@ vec3 lit_palette(vec3 entry,vec3 sampleColor) {
     return clamp(entry+round(64.0*chroma)/64.0,0.0,1.0);
 }
 @end
-// Surface-buffer values 2..65 identify palette ramps and 127 identifies emissive
-// pixels. Natural ground keeps its base colour through palette resolve, then lights normally.
-// Water skips surface grain and uses continuous depth/shoreline absorption.
-@block natural_ground_tag
-const float WATER_SURFACE = 125.0;
-const float NATURAL_GROUND = 126.0;
-@end
-
 @block body_resolve
-#ifdef ART_POST
-@include_block natural_ground_tag
-#endif
+@include_block splat_material
 layout(binding=1) uniform fs_resolve_params {
     vec4 pal[64];
     vec4 opts;   // x = palette size, y = dither, z = flip (storage origin top-left), w = outline darkening (0 = body-coloured contour)
@@ -874,7 +897,7 @@ vec3 fragmentLamps(vec3 world,vec3 normal){
 }
 // Fine painted values use material IDs [.5, 1). At 1 the ordinary palette applies.
 float paintedWeight(float material) {
-    return material >= .5 && material < 1.0 ? 2.0*(1.0-material) : 0.0;
+    return material >= SPLAT_MATERIAL_PAINTED_MIN && material < SPLAT_MATERIAL_PLAIN ? 2.0*(1.0-material) : 0.0;
 }
 vec3 reconstructWorld(ivec2 pixel, float surfZ, mat3 toWorld) {
     vec3 eye = vec3((vec2(pixel)+.5-size.xy*.5)*reconstruct.x-camera[3].xy,
@@ -894,13 +917,23 @@ vec4 sampleEnvField(vec2 xz) {
     vec4 c11 = texelFetch(sampler2D(u_snow, u_smp), ivec2(i1.x, i1.y), 0);
     return mix(mix(c00, c10, t.x), mix(c01, c11, t.x), t.y);
 }
+// What the lighting pass knows about the pixel it lights, for the hooks of splat_user.glsl.
+struct SplatLitPixel {
+    float material;  // class as the geometry pass wrote it
+    vec3 world;      // position
+    vec3 normal;     // in the world
+    float ndotl;     // normal . sun direction
+    float daylight;  // 0 night .. 1 day
+    float sunShare;  // share of the sun that reaches it past cast and cloud shadow
+    vec3 lamps;      // energy of the local lights
+    float lampLevel; // its largest channel
+};
+@include_block splat_user_resolve
 vec3 daylightColor(vec3 base,int ownPalette,ivec2 pixel,vec4 surface){
-    bool isNatural = surface.w==NATURAL_GROUND;
-    bool isWater = surface.w==WATER_SURFACE && grain.z>0.0;
-    bool isFace = (surface.w>=.5 && surface.w<.999) || (surface.w>1.65 && surface.w<1.95);
-    bool isCrew = isFace || (surface.w>1.35 && surface.w<1.65);
-    if(surface.w==NATURAL_GROUND || surface.w==WATER_SURFACE) surface.w=1.0;
-    if(surface.w<.5 || surface.w>126.0) return base;
+    SplatLitPixel lit;
+    lit.material=surface.w;
+    if(surface.w==SPLAT_MATERIAL_USER_C || surface.w==SPLAT_MATERIAL_USER_D) surface.w=SPLAT_MATERIAL_PLAIN;
+    if(surface.w<SPLAT_MATERIAL_PAINTED_MIN || surface.w>SPLAT_MATERIAL_USER_D) return base;
     mat3 toWorld=transpose(mat3(camera));
     vec3 world=reconstructWorld(pixel, surface.z, toWorld);
     vec3 n=normalize(toWorld*vec3(surface.xy,sqrt(max(0.0,1.0-dot(surface.xy,surface.xy)))));
@@ -929,31 +962,22 @@ vec3 daylightColor(vec3 base,int ownPalette,ivec2 pixel,vec4 surface){
     float lampLevel=max(lamps.r,max(lamps.g,lamps.b));
     float daylight=sunVector.w;
     float ndotl=dot(n,sunVector.xyz);
-    float level;
-    if (isFace) {
-        // Soft wrap diffuse + sky fill so vertical character faces stay bright, warm and sculpted
-        // without double-darkening from forward facet lighting or blowing out near daytime fires.
-        float wrap=clamp((ndotl+.62)/1.62,0.0,1.0);
-        level=min(.84,.20+.16*(.5+.5*n.y)+.42*daylight*sunShare*wrap+lampLevel*.48);
-    } else if (isCrew) {
-        float wrap=clamp((ndotl+.42)/1.42,0.0,1.0);
-        level=min(.78,.14+.16*(.5+.5*n.y)+.44*daylight*sunShare*wrap+lampLevel*.48);
-    } else {
-        level=sunLevel(n,sunShare)+lampLevel*.63;
-    }
+    lit.world=world; lit.normal=n; lit.ndotl=ndotl; lit.daylight=daylight;
+    lit.sunShare=sunShare; lit.lamps=lamps; lit.lampLevel=lampLevel;
+    float level=splat_user_light_level(lit,sunLevel(n,sunShare)+lampLevel*.63);
     vec3 col;
     if (grain.y > 0.5) {
         col = base * (.67 + .53 * level);
     } else {
         // Authored materials name their ramp; older geometry starts at its nearest base colour.
-        int mat=surface.w>=2.0 ? int(floor(surface.w))-2 : pixelNearest(base,false,0);
+        int mat=surface.w>=SPLAT_MATERIAL_RAMP_FIRST ? int(floor(surface.w))-2 : pixelNearest(base,false,0);
         vec4 row=ramps[clamp(mat,0,63)];
         vec3 ramp=row.xyz;
         // Captured delta mode: the reference sun is calibrated to the middle stop.
         // Static v2 dabs carry their reference stop in the fractional part of the tag.
         float packedStop=fract(surface.w)*8.0;
         float stop=packedStop>.5 ? packedStop-1.0 : row.w;
-        if(surface.w>=2.0) level+=(stop-1.0)/3.0;
+        if(surface.w>=SPLAT_MATERIAL_RAMP_FIRST) level+=(stop-1.0)/3.0;
         int stepIndex=int(clamp(floor(level*3.0),0.0,2.0));
         if(finish.z>.5){
             // Each stop is centred on its band, so the blend passes through the stepped colours.
@@ -968,118 +992,16 @@ vec3 daylightColor(vec3 base,int ownPalette,ivec2 pixel,vec4 surface){
         col=mix(col,base*(.67+.53*level),painted);
     }
 
-    vec4 env = (grain.z > 0.0) ? sampleEnvField(world.xz) : vec4(0.0);
-    float waterShimmer = 0.0;
-    if (isWater) {
-        // Beer-Lambert water depth absorption + shore/hull occlusion + gentle shimmer.
-        float edgeJitter = 0.024 * sin(world.x * 1.9 - world.z * 1.6) + 0.014 * cos(world.x * 0.9 + world.z * 2.2);
-        float wDepth = clamp(env.g + edgeJitter * (1.0 - env.g), 0.0, 1.0);
-        float wOcc = env.b;
-        float depthNorm = clamp(1.0 - exp(-wDepth * 2.65), 0.0, 1.0);
-        vec3 shallowCol = vec3(0.44, 0.57, 0.52);
-        vec3 midCol = vec3(0.22, 0.43, 0.46);
-        vec3 deepCol = vec3(0.11, 0.24, 0.33);
-        vec3 wCol = mix(shallowCol, midCol, smoothstep(0.0, 0.40, depthNorm));
-        wCol = mix(wCol, deepCol, smoothstep(0.22, 1.0, depthNorm));
-        float t = weather.z * 0.45;
-        // Elongated horizontal harbor ripples along the iso water plane (world.x+z is screen-vertical, x-z is horizontal).
-        float screenH = world.x - world.z;
-        float screenV = world.x + world.z;
-        float warp = 0.65 * sin(screenH * 0.35 + t * 0.6) + 0.40 * cos(screenV * 0.52 - t * 0.4);
-        float streak = sin(screenV * 2.35 + warp + t * 0.85) * 0.65 + sin(screenV * 4.1 - screenH * 0.38 - t * 0.55) * 0.35;
-        float mask = smoothstep(0.15, 0.85, 0.5 + 0.5 * sin(screenH * 0.55 + screenV * 0.18 - t * 0.35));
-        waterShimmer = smoothstep(0.62, 0.95, 0.5 + 0.5 * streak) * mask;
-        float lightMod = 0.54 + 0.52 * daylight * sunShare;
-        wCol *= lightMod;
-        wCol += vec3(0.46, 0.60, 0.66) * (0.04 + 0.08 * waterShimmer) * (0.30 + 0.70 * daylight) * sunShare;
-        float shoreFoam = smoothstep(0.11, 0.015, wDepth) * smoothstep(0.25, 0.82, 0.5 + 0.5 * sin(world.x * 1.8 + world.z * 1.7 + t * 0.75));
-        float occDark = clamp(wOcc * 0.45, 0.0, 0.52);
-        wCol *= mix(vec3(1.0), vec3(0.45, 0.54, 0.65), occDark);
-        wCol = mix(wCol, vec3(0.75, 0.81, 0.79) * (0.38 + 0.62 * daylight), shoreFoam * 0.30 * (1.0 - wOcc * 0.70));
-        col = mix(col, wCol, grain.z);
-    } else if(finish.w>0.0 && !isFace){
+    float sheen=0.0;
+    if(!splat_user_surface(lit,col,sheen) && finish.w>0.0){
         // A power-of-two scale keeps the pattern fixed to the world between zoom octaves.
         float scale=grain.x>0.0 ? exp2(floor(log2(.5/(reconstruct.x*grain.x))+.5)) : 1.0;
         col*=1.0+(.6*grainNoise(world*2.0*scale)+.4*grainNoise(world*5.8*scale+7.3)-.5)*finish.w;
     }
-
-    // Damp coastal shoreline transition on natural terrain adjacent to water.
-    if (isNatural && grain.z > 0.0 && env.b > 0.001) {
-        col *= mix(vec3(1.0), vec3(0.74, 0.71, 0.67), env.b * 0.75 * grain.z);
-    }
-
-    ivec2 snowCell=ivec2(floor(world.xz)),extent=textureSize(sampler2D(u_snow,u_smp),0);
-    if(all(greaterThanEqual(snowCell,ivec2(0)))&&all(lessThan(snowCell,extent))){
-        float depth=texelFetch(sampler2D(u_snow,u_smp),snowCell,0).r;
-        col=mix(col,pixelMapped(0,51),smoothstep(.30,1.0,n.y)*depth);
-    }
-    float wet=weather.x*(.35+.65*max(n.y,0.0));
-    col*=1.0-.21*wet;
-
-    if (grain.w <= 0.0) {
-        col=mix(col,skyTint.rgb,skyTint.a*(1.0-min(lampLevel,1.0)));
-        return col+min(lamps,vec3(1.4))*(.13+.38*col);
-    }
-
-    // Cool-warm atmospheric lighting split across day, twilight, and night.
-    float warmSky = clamp((skyTint.r - skyTint.b) * 1.65, 0.0, 1.0);
-    float duskAmt = clamp(skyTint.a * 2.1, 0.0, 1.0) * warmSky;
-    float coldNight = clamp(skyTint.a * (1.0 - warmSky * 0.85) / 0.60, 0.0, 1.0);
-
-    // Subtle warm sunlit / cool shaded split in daylight + slightly grounded bright midtones.
-    if (daylight > 0.02) {
-        if (isFace) {
-            // Keep skin shadows subtly rosy/warm (subsurface warmth) instead of cold green-blue.
-            float faceSun = clamp((ndotl + 0.55) / 1.55, 0.0, 1.0) * sunShare;
-            vec3 faceSplit = mix(vec3(1.02, 0.95, 0.92), vec3(1.02, 0.99, 0.96), faceSun);
-            col *= mix(vec3(1.0), faceSplit, daylight * 0.35 * grain.w);
-        } else if (isCrew) {
-            float crewSun = clamp((ndotl + 0.40) / 1.40, 0.0, 1.0) * sunShare;
-            vec3 crewSplit = mix(vec3(0.97, 0.96, 0.99), vec3(1.03, 1.00, 0.96), crewSun);
-            col *= mix(vec3(1.0), crewSplit, daylight * 0.35 * grain.w);
-        } else {
-            float sunFace = clamp(ndotl, 0.0, 1.0) * sunShare;
-            vec3 daySplit = mix(vec3(0.90, 0.94, 1.03), vec3(1.03, 1.00, 0.95), sunFace);
-            col *= mix(vec3(1.0), daySplit, daylight * 0.45 * grain.w);
-            if (!isWater) {
-                col = mix(col, pow(max(col, vec3(0.001)), vec3(1.06)), 0.45 * daylight * grain.w);
-            }
-        }
-    }
-
-    // Twilight (dusk/dawn): warm amber sunlit faces vs cool slate-indigo shadows & water.
-    if (duskAmt > 0.01) {
-        vec3 lowSun = normalize(vec3(sunVector.x, max(0.35, sunVector.y), sunVector.z));
-        float sunFace = clamp(0.25 + 0.75 * max(dot(n, lowSun), 0.0), 0.0, 1.0);
-        float coolShare = isWater ? 0.82 : clamp(0.20 + 0.42 * (1.0 - sunFace), 0.0, 0.80);
-        vec3 twilightMul = mix(vec3(1.18, 0.78, 0.48), vec3(0.34, 0.48, 0.78), coolShare);
-        col *= mix(vec3(1.0), twilightMul, duskAmt * 0.88 * grain.w);
-        if (isWater) {
-            col += vec3(0.32, 0.18, 0.08) * waterShimmer * duskAmt * 0.35 * grain.w;
-        }
-    }
-
-    // Night: deep cool moonlit blue-teal base preserving silhouettes; warm firelight contrast.
-    float lampMask = smoothstep(0.02, 0.95, lampLevel);
-    if (coldNight > 0.01) {
-        vec3 nightMul = isWater ? vec3(0.14, 0.26, 0.46) : vec3(0.15, 0.22, 0.38);
-        vec3 fireLitMul = vec3(0.92, 0.70, 0.46);
-        vec3 activeMul = mix(nightMul, fireLitMul, lampMask);
-        col = col * mix(vec3(1.0), activeMul, coldNight * grain.w)
-            + vec3(0.012, 0.024, 0.052) * coldNight * (1.0 - lampMask) * grain.w;
-    }
-
-    // Warm firelight addition with soft highlight rolloff so sand stays rich amber, not bleached white.
-    vec3 warmLamp = min(lamps, vec3(1.35)) * vec3(1.10, 0.74, 0.38);
-    if (isWater) {
-        col += warmLamp * (0.28 + 0.38 * waterShimmer);
-    } else if (isCrew) {
-        col += warmLamp * (0.12 + 0.24 * col) * mix(1.0, 0.35, daylight);
-    } else {
-        col += warmLamp * (0.14 + 0.30 * col);
-    }
-    col = col / (vec3(1.0) + max(col - vec3(0.86), vec3(0.0)) * 0.70);
-    return col;
+    splat_user_cover(lit,col);
+    if(splat_user_grade(lit,sheen,col)) return col;
+    col=mix(col,skyTint.rgb,skyTint.a*(1.0-min(lampLevel,1.0)));
+    return col+min(lamps,vec3(1.4))*(.13+.38*col);
 }
 #endif
 // own palette of a samples texel of the depth target (0 = the scene's): see fs_splat
@@ -1143,8 +1065,9 @@ void main() {
     float noise = ((bayer((dp.x & 3) + ((dp.y & 3) << 2)) + 0.5) / 16.0 - 0.5) * (k == 0 ? opts.y : own[k].y);
 #ifdef ART_POST
     vec4 surface=texelFetch(sampler2D(u_surface,u_smp),fp,0);
-    bool waterSurface = surface.w==WATER_SURFACE && grain.z>0.0;
-    if(surface.w==NATURAL_GROUND || waterSurface) noise=0.0;
+    // x = share of the palette dither this class takes, y = share of the finish dither
+    vec2 ditherShare=splat_user_dither(surface.w);
+    noise*=ditherShare.x;
 #endif
     vec3 c = bypassPalette ? native : pixelMapped(k, pixelNearest(clamp(native + noise, 0.0, 1.0), false, k));
 #ifdef ART_POST
@@ -1196,7 +1119,7 @@ void main() {
         vec3 ink = layer.rgb / layer.a;
         vec4 receiver = texelFetch(sampler2D(u_layer_surface,u_smp),fp,0);
         if (reconstruct.w > .5) ink = daylightColor(ink, 0, p, receiver);
-        if (receiver.w >= 2.0 && receiver.w < 126.0) {
+        if (receiver.w >= SPLAT_MATERIAL_RAMP_FIRST && receiver.w < SPLAT_MATERIAL_USER_D) {
             // Explicit material inks dither between the two lit surfaces. A global
             // nearest-colour search can introduce a third material at their edge.
             float threshold = (bayer((dp.x & 3) + ((dp.y & 3) << 2)) + .5) / 16.0;
@@ -1245,7 +1168,7 @@ void main() {
     if(finish.x>1.5 && !clear){
         float steps=finish.x-1.0;
         float threshold=(bayer((dp.x & 3) + ((dp.y & 3) << 2)) + .5) / 16.0;
-        float ditherScale = finish.y * (1.0 - painted) * (waterSurface ? 0.30 : 1.0);
+        float ditherScale = finish.y * (1.0 - painted) * ditherShare.y;
         c=floor(clamp(c,0.0,1.0)*steps+.5+(threshold-.5)*ditherScale)/steps;
     }
 #endif
@@ -1365,6 +1288,8 @@ in vec4 row2;
 in vec4 top;
 in vec4 lit;
 in vec4 shade;
+@include_block splat_material
+@include_block splat_user_artmesh_vs
 #ifdef ART_POST
 out vec3 mesh_view_position;
 flat out float mesh_material;
@@ -1380,27 +1305,21 @@ void main() {
     vec4 local = vec4(position, 1);
     vec3 world = vec3(dot(row0,local),dot(row1,local),dot(row2,local));
     float tag = round(color.a * 255.0);
-    bool textured = tag == 254.0;
-    vec3 face = (tag == 0.0 || tag == 249.0) ? top.rgb
-              : (tag == 1.0 || tag == 250.0) ? lit.rgb
-              : tag == 248.0 ? vec3(1.0)
-              : shade.rgb;
-    vec2 uv = color.rg;
-    if (textured) {
-        vec2 grid = max(vec2(1.0), round(top.ba * 255.0));
-        uv = (round(top.rg * 255.0) + clamp(color.rg, 0.002, 0.998)) / grid;
-    }
-    mesh_uv = vec3(uv, textured ? 1.0 : 0.0);
+    // Tag 0 takes the instance's top swatch, 1 its lit swatch, any other its shade swatch.
+    vec3 surfaceColor = color.rgb * (tag == 0.0 ? top.rgb : tag == 1.0 ? lit.rgb : shade.rgb);
+    vec3 uv = vec3(color.rg, 0.0); // z = 1: the fragment stage samples the albedo at uv.xy
+    float material = color.a > .99 ? SPLAT_MATERIAL_EMISSIVE : (tag >= 3.0 ? tag - 1.0 : SPLAT_MATERIAL_PLAIN);
+    float facetLit = 0.0;          // 1: shaded by its facet normal where the lighting pass is off
+    if (tag >= SPLAT_MESH_TAG_USER_FIRST && tag <= SPLAT_MESH_TAG_USER_LAST)
+        splat_user_mesh_vertex(tag, surfaceColor, uv, material, facetLit);
+    mesh_uv = uv;
     value_tint = vec4(lit.rgb, 1.0 - lit.a);
-    if (tag == 252.0) face *= 8.0;
-    else if (tag == 253.0 || textured) face *= 4.0;
     facet_position = mat3(view) * world;
-    facet_lit = tag >= 248.0 && tag <= 254.0 ? 1.0 : 0.0;
-    mesh_color = mix(textured ? face * color.b : color.rgb * face, backdrop.rgb, backdrop.a);
+    facet_lit = facetLit;
+    mesh_color = mix(surfaceColor, backdrop.rgb, backdrop.a);
 #ifdef ART_POST
     mesh_view_position = mat3(view) * world;
-    mesh_material = tag >= 248.0 && tag <= 254.0 ? 1.5 : color.a > .99 ? 127.0 : (tag >= 3.0 ? tag - 1.0 : 1.0);
-    if (textured) mesh_material = value_tint.a > 0.001 ? (1.0 - .5 * value_tint.a) : 1.75;
+    mesh_material = material;
 #endif
     project_surface(world, mesh_depth);
 }
@@ -1436,32 +1355,21 @@ layout(location=1) out vec4 frag_depth;
 layout(location=2) out vec4 frag_geometry;
 layout(location=3) out vec4 frag_surface;
 #endif
+@include_block splat_user_artmesh_fs
 void main() {
 #ifdef ART_POST
     frag_geometry=pack_surface(mesh_view_position,mesh_depth);
     frag_surface=vec4(frag_geometry.rg*2.0-1.0,2.0*mesh_depth-1.0,mesh_material);
 #endif
-    vec3 albedo = vec3(1.0);
-    float sclera = 0.0;
+    vec3 baseCol = mesh_color;
     if (mesh_uv.z > .5) {
         vec4 tile = texture(sampler2D(mesh_albedo,mesh_sampler),mesh_uv.xy);
         // Optional alternate luminance in atlas alpha; the instance supplies its
         // reference colour and blend. Keep bright details from the authored RGB.
         vec3 alternate = value_tint.rgb * (tile.a * (255.0/128.0))
                        + .65 * max(tile.rgb - value_tint.rgb, vec3(0.0));
-        albedo = mix(tile.rgb, alternate, value_tint.a);
-        // Keep neutral face pixels (sclera, shaded sclera, iris, lashes, brows; relSat ~0
-        // vs skin relSat ~0.45) neutral instead of multiplying them by the warm-base skin
-        // channel ratio (which turns light-skinned eyes/sclera blue-cyan).
-        float cmin = min(tile.r, min(tile.g, tile.b));
-        float cmax = max(tile.r, max(tile.g, tile.b));
-        float relSat = (cmax - cmin) / max(cmax, 0.001);
-        sclera = 1.0 - smoothstep(0.10, 0.32, relSat);
-    }
-    vec3 baseCol = mesh_color * albedo;
-    if (sclera > 0.0) {
-        vec3 neutralWhite = albedo * clamp(min(mesh_color.r, min(mesh_color.g, mesh_color.b)), 0.78, 1.0);
-        baseCol = mix(baseCol, neutralWhite, sclera);
+        vec3 albedo = mix(tile.rgb, alternate, value_tint.a);
+        baseCol = splat_user_mesh_texel(tile, albedo, mesh_color * albedo);
     }
     frag_color = vec4(baseCol,1);
 #ifndef ART_POST
@@ -1497,9 +1405,8 @@ void main() {
 @program artmesh_cast vs_artmesh_post fs_artmesh_cast
 
 @block vertex_artsurface
-#ifdef ART_POST
-@include_block natural_ground_tag
-#endif
+@include_block splat_material
+@include_block splat_user_artsurface_vs
 layout(binding=0) uniform vs_artsurface_params { mat4 view; vec4 cam; vec4 dep; vec4 zr; vec4 model_pose; };
 in vec3 position;
 in vec4 dark;
@@ -1527,11 +1434,11 @@ void main() {
     vec3 placed=vec3(p.x,position.y,p.y);
 #ifdef ART_POST
     surface_view_position=mat3(view)*placed;
-    if(info.x==15.0){
+    if(info.x==float(SPLAT_SURFACE_KIND_SMOOTH)){
         vec3 n=(dark.rgb*255.0-128.0)/127.0;
         c0=mat3(view)*vec3(n.x*model_pose.z-n.z*model_pose.w,n.y,n.x*model_pose.w+n.z*model_pose.z);
     }
-    surface_material=info.x<.5 ? NATURAL_GROUND : info.x<1.5 ? WATER_SURFACE : material.a>.99 ? 127.0 : (material.a*255.0>=3.0 ? round(material.a*255.0)-1.0 : 1.0);
+    surface_material=splat_user_surface_material(info.x,material.a>.99 ? SPLAT_MATERIAL_EMISSIVE : (material.a*255.0>=3.0 ? round(material.a*255.0)-1.0 : SPLAT_MATERIAL_PLAIN));
 #endif
     project_surface(placed,surface_depth);
 }
@@ -1545,6 +1452,7 @@ void main() {
 @end
 
 @block body_artsurface
+@include_block splat_material
 #ifdef ART_POST
 in vec3 surface_view_position;
 flat in float surface_material;
@@ -1562,7 +1470,7 @@ in float surface_depth;
 layout(location=0) out vec4 frag_caster;
 void main() {
     // A cutout face casts the shape of its ink.
-    if(int(info.x+0.5)==14){
+    if(int(info.x+0.5)==SPLAT_SURFACE_KIND_CUTOUT){
         vec2 tile_uv=c0.rg*(151.0/160.0)+4.5/160.0;
         float tile=floor(c0.b*255.0+.5);
         vec2 uv=(vec2(mod(tile,8.0),floor(tile/8.0))+tile_uv)/8.0;
@@ -1578,106 +1486,29 @@ layout(location=1) out vec4 frag_depth;
 layout(location=2) out vec4 frag_geometry;
 layout(location=3) out vec4 frag_surface;
 #endif
-float roll(vec2 xy) { return fract(sin(dot(xy,vec2(12.9898,78.233)))*4375.545); }
-// A seam every `period` along `coord`, `width` wide; `span` is how far coord moves across one
-// pixel. A seam thinner than a pixel would be drawn only where a pixel centre happens to land
-// in it, so it is widened to one pixel. Where neighbouring seams come closer than
-// SEAM_MIN_GAP pixels the whole family is left out instead of turning the face into stripes.
-#define SEAM_MIN_GAP 5.0
-bool seam(float coord, float span, float period, float width) {
-    return period >= SEAM_MIN_GAP*span && mod(coord,period) < max(width,span);
-}
-// How much of a pixel a family of marks covers: marks every `period` along `coord`, `width` wide.
-// While neighbouring marks stay MARK_MIN_GAP pixels apart each one is drawn whole (at least one
-// pixel wide); closer than that the family becomes its even share of the face, so a distant
-// lattice turns into one steady tone instead of stripes.
-#define MARK_MIN_GAP 3.0
-float mark_cover(float coord, float span, float period, float width) {
-    if(period < MARK_MIN_GAP*span) return width/period;
-    return mod(coord,period) < max(width,span) ? 1.0 : 0.0;
-}
+@include_block splat_user_artsurface_fs
 void main() {
 #ifdef ART_POST
     frag_geometry=pack_surface(surface_view_position,surface_depth);
-    if(info.x==15.0){
+    if(info.x==float(SPLAT_SURFACE_KIND_SMOOTH)){
         vec3 n=c0*inversesqrt(max(dot(c0,c0),1e-8));
         frag_geometry.xy=(n.z<0.0?-n.xy:n.xy)*.5+.5;
     }
     frag_surface=vec4(frag_geometry.rg*2.0-1.0,2.0*surface_depth-1.0,surface_material);
 #endif
-    vec2 p=world.xz;
     int kind=int(info.x+0.5);
     vec3 col=c1;
-    float grain=roll(floor(p*12.0))-.5;
-    float field=sin(dot(p,vec2(.19,.08)))+.7*cos(dot(p,vec2(-.11,.22)))+
-        .32*sin(dot(p,vec2(.43,.70)))+.18*cos(dot(p,vec2(1.02,-.52)))+.08*grain;
-    // Packed UV and tile id reuse three unneeded colour channels on architectural faces.
+    // Packed UV and tile id reuse three unneeded colour channels on cutout faces.
     vec2 tile_uv=c0.rg*(151.0/160.0)+4.5/160.0;
     vec2 du=dFdx(tile_uv)/8.0, dv=dFdy(tile_uv)/8.0;
-    if(kind==14){
+    if(kind==SPLAT_SURFACE_KIND_CUTOUT){
         float tile=floor(c0.b*255.0+.5);
         vec2 uv=(vec2(mod(tile,8.0),floor(tile/8.0))+tile_uv)/8.0;
         vec4 ink=textureGrad(sampler2D(surface_atlas,surface_sampler),uv,du,dv);
         if(ink.a<.45) discard;
         col=ink.rgb*c1;
-    } else if(kind==1){
-        int mask=int(info.z+.5);
-        vec2 uv=fract(p);
-        float bank=2.0;
-        if((mask&1)!=0) bank=min(bank,uv.x);
-        if((mask&2)!=0) bank=min(bank,1.0-uv.x);
-        if((mask&4)!=0) bank=min(bank,uv.y);
-        if((mask&8)!=0) bank=min(bank,1.0-uv.y);
-        float crest=sin(p.x*1.62+p.y*.45+.65*sin(p.y*.45));
-        float swell=sin(p.x*.67+p.y*.16+.73*sin(p.y*.21))+.42*sin(p.x*.24-p.y*.22);
-        col=swell < -1.18 ? c0 : c1;
-        if(crest>.973 && cos(p.y*1.19-p.x*.44)+.65*sin(p.x*.83+p.y*.34)>.63) col=c2;
-        if(bank<.32 && sin(p.x*1.6+p.y*.85)>.3) col=c3;
-        else if(bank<.55 && swell>.85) col=c2;
-    } else if(kind==2){
-        float row=floor(p.y), along=p.x+floor(roll(vec2(row,7))*16.0)/8.0;
-        float wear=roll(vec2(row,floor(along/7.5)));
-        col=wear<.045?c0:wear>.95?c2:c1;
-        if(seam(p.y,fwidth(p.y),1.0,.063) || seam(along,fwidth(p.x),7.5,.068)) col=mix(col,c3,.36);
-    } else if(kind>=6){
-        float side=info.z>.5?world.z:world.x;
-        float side_span=fwidth(side);
-        if(kind==7){
-            float course=floor(world.y/.575);
-            if(seam(world.y,fwidth(world.y),.575,.01955) || seam(side+course,side_span,2.0,.018)) col*=.89;
-        }
-        if(kind==8 && seam(side,side_span,.25,.015)) col*=.82;
-        // 9 square lattice, 10 close upright bars, 11 level slats, 12 diamond lattice, 13 herringbone
-        // weave: the marks take the dark tone, the face keeps the base tone
-        if(kind>=9 && kind<=13){
-            float up=world.y, up_span=fwidth(up);
-            float cover;
-            if(kind==9) cover=max(mark_cover(side,side_span,.2,.03),mark_cover(up,up_span,.2,.03));
-            else if(kind==10) cover=mark_cover(side,side_span,.125,.05);
-            else if(kind==11) cover=mark_cover(up,up_span,.16,.05);
-            else if(kind==12){
-                float rise=side+up, fall=side-up;
-                cover=max(mark_cover(rise,side_span+up_span,.28,.04),mark_cover(fall,side_span+up_span,.28,.04));
-            } else {
-                float slant=mod(floor(side/.25),2.0)<1.0 ? side+up : side-up;
-                cover=mark_cover(slant,side_span+up_span,.125,.04);
-            }
-            col=mix(col,c0,cover);
-        }
-    } else if(kind==5){
-        col=mix(c0,c2,clamp(1.0+world.y,0.0,1.0));
-    } else if(kind!=0){
-        col=field<-.82?c0:field>.97?c2:c1;
-        if(kind==3){
-            float course=floor(p.y*2.0);
-            if(seam(p.y,fwidth(p.y),.5,.0325) || seam(p.x+course*.5,fwidth(p.x),1.0,.034)) col=mix(col,c0,.55);
-        }
     }
-    if(info.y>0.0 && kind!=1 && kind!=5){
-        float snow=info.y/255.0;
-        float cover=clamp(snow*1.6-.25+(.55*field+.27*grain)*(1.0-snow),0.0,1.0);
-        col=mix(col,vec3(.89,.91,.94)+.025*field,cover);
-    }
+    col=splat_user_surface_colour(kind,col);
     frag_color=vec4(mix(col,surface_backdrop.rgb,surface_backdrop.a),1);
     frag_depth=vec4(surface_depth,0,0,1);
 }

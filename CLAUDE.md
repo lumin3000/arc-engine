@@ -12,7 +12,7 @@ arc-engine 是**纯引擎**，不认识任何具体游戏。违反下列规则�
    grep -rE "<游戏专名清单>" src/ scripts/
    ```
    必须返回空。sprite 标识符由游戏通过 `engine_register_sprites()` 动态注册，引擎仅持有 `Sprite_Name_nil` 哨兵。
-3. **shader 业务分支禁止硬编码** — 核心 shader (`src/shader/shader_core.glsl`) 通过 `@include user_fragment.glsl` 提供扩展点；引擎仓里的 `user_fragment.glsl` 是通用 stub（只处理 tex_index 0..3 + FLAG_background_pixels + col_override）。游戏在自己仓的 `src/shader/user_fragment.glsl` 写专属片段（自家渲染分支），构建时 Makefile 把游戏版 + engine 的 shader_utils.glsl + shader_core.glsl 拷到 `build/<platform>/shader_gen/` 再跑 sokol-shdc，sokol-shdc 的 `@include` 相对于 `_shader_core_c.glsl` 目录解析，找到游戏版 user_fragment。**引擎源码树不得被构建修改**。
+3. **shader 业务分支禁止硬编码** — 核心 shader (`src/shader/shader_core.glsl`) 通过 `@include user_fragment.glsl` 提供扩展点；引擎仓里的 `user_fragment.glsl` 是通用 stub（只处理 tex_index 0..3 + FLAG_background_pixels + col_override）。游戏在自己仓的 `src/shader/user_fragment.glsl` 写专属片段（自家渲染分支），构建时 Makefile 把游戏版 + engine 的 shader_utils.glsl + shader_core.glsl 拷到 `build/<platform>/shader_gen/` 再跑 sokol-shdc，sokol-shdc 的 `@include` 相对于 `_shader_core_c.glsl` 目录解析，找到游戏版 user_fragment。**引擎源码树不得被构建修改**。 splat 着色器同理：`src/shader/splat.glsl` 通过 `@include splat_user.glsl` 引入扩展点，引擎仓里的 `splat_user.glsl` 是空实现（每个钩子原样返回引擎的结果）；游戏在自己仓的 `src/shader/splat_user.glsl` 写专属分支，构建时把它和引擎的 `splat.glsl` 一起拷到暂存目录再编译。材质类别、网格标签、表面种类的具名常量在 `splat.glsl` 的 `@block splat_material`。
 4. **禁止通过 extern 跨层调用绑定层符号** — 如 `extern int <game>_buf_load(void)`。需要的能力通过引擎提供的注册接口注入（如 `engine_register_view()`）。
 
 ### 允许项

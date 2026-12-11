@@ -88,3 +88,24 @@ the header used by these builds and has not received this local extension.
 `Splat_View.soft` 为实心 Gaussian 开启软透明度曲线。`footprint` 对静态半透明点用四个四分之一像素偏移积分。`soft_min_sigma`、`soft_max_sigma` 的单位是美术像素，零值关闭相应界限。静态行第 16 个浮点数可存储加一的八面体 UNORM8 法线编码，用于贴面深度和日照。未提供法线时沿用点中心深度。 贴面的共面测试容许两个浮点深度刻度的舍入差。启用日照后，指定色阶编号的半透明笔触在底面和笔触两种受光颜色间做世界锚定的有序抖色。
 
 `splat_stats()` 返回美术格半透明行数 `translucent_drawn` 和启用标记 `translucent_active`。硬件深度、归一化深度附件、网格标签、材质号各有 `SPLAT_SHOW_*_BITS` 诊断视图。每个美术像素至少占两个物理像素时，相邻两列的红绿通道编码四个字节。
+
+## splat 着色器扩展点（2026-12-11）
+
+`src/shader/splat.glsl` 在开头 `@include splat_user.glsl`，各阶段在固定位置调用其中的钩子。引擎仓自带的 `splat_user.glsl` 是空实现：每个钩子原样返回引擎算好的结果。使用方在自己仓里放一份同名文件，构建时把它和引擎的 `splat.glsl` 拷到同一个暂存目录，对暂存目录里的 `splat.glsl` 跑 sokol-shdc。引擎源码树不被构建修改。
+
+钩子可以直接读所在阶段的 uniform、纹理、输入和辅助函数，它们都声明在 `@include_block` 之前。
+
+| 代码块 | 所在阶段 | 钩子 | 作用 |
+|---|---|---|---|
+| `splat_user_resolve` | 光照合成（`fs_resolve_post`、`fs_resolve_layer_post`） | `splat_user_dither` | 某材质类别吃多少调色板抖动和成品抖动 |
+| | | `splat_user_light_level` | 像素的受光强度 |
+| | | `splat_user_surface` | 替换受光后的表面颜色；返回 true 则不加引擎的表面颗粒 |
+| | | `splat_user_cover` | 表面颗粒之后的覆盖效果 |
+| | | `splat_user_grade` | 最终调色；返回 false 则用引擎的天色染色加局部灯光 |
+| `splat_user_artmesh_vs` | 网格顶点 | `splat_user_mesh_vertex` | 标签 248 到 254 的顶点：颜色、贴图坐标、材质类别、面光 |
+| `splat_user_artmesh_fs` | 网格片元 | `splat_user_mesh_texel` | 采样贴图的片元的颜色 |
+| `splat_user_artsurface_vs` | 表面顶点 | `splat_user_surface_material` | 某表面种类的材质类别 |
+| `splat_user_artsurface_fs` | 表面片元 | `splat_user_surface_colour` | 某表面种类的颜色（图案） |
+
+材质类别、网格标签范围和引擎自己处理的表面种类是 `splat.glsl` 里 `@block splat_material` 的具名常量。使用方类别 A 到 D 在引擎里都按普通材质受光，各自代表什么由使用方的钩子决定。
+
