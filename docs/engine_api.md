@@ -205,3 +205,13 @@ the header used by these builds and has not received this local extension.
 - `jtask.realm_eval(源码, 名字)`：在本服务运行时的另一个全局作用域里求值，那里只有语言自带的对象，没有 `jtask`、`std` 这些。它和服务共用运行时，所以内存上限和执行预算照样管着它。
 
 用法见 arc-yard 的 `services/yard_sandbox.js`。要点：交给不可信脚本的对象必须在新作用域里造，和外面只经字符串往来；外面的任何对象（包括抛出的错误）一旦到了脚本手里，脚本就能顺着它的构造函数拿到外面的全局。脚本里的请求会让出协程，让出不能穿过取值器、赋值器和 `forEach`、`call` 这类内置函数。
+
+## 服务器宿主、固定步长模拟、服务名（2026-12-11）
+
+三项都是可选的，默认值保持以前的行为。
+
+- `Engine_Config.sim_step_seconds`：固定模拟步长，0 为不启用。启用后，宿主发给帧服务的每个帧请求带上"到期的整步数"和步长，`rt/render_service.js` 在这一帧自己的回调之前，按步数逐次调用 `SimStepCallbacks.runAll(步长)`。脚本用 `SimStepCallbacks.register(fn, 名字)` 登记模拟逻辑，它的推进速度就和帧率无关。墙钟下步数跟真实时间走（一帧最多 5 步，多的丢掉）；固定帧时钟下每个帧请求恰好 1 步，所以"第 N 步"和"第 N 个脚本帧"一一对应，可逐步复现。模拟仍在帧服务所在的线程里跑，没有搬到别的线程。
+- `Engine_Config.server_mode`：服务器宿主，不初始化渲染器和音频设备，不调 `on_render_ready`，帧里的 GPU 部分跳过；帧请求照发，启动步骤、帧回调、模拟步照常工作。只能配无窗口宿主（`ARC_HEADLESS`），模块里不要选会碰 GPU 的绑定。gfx、text、imgui、input、audio 的宿主源文件仍然会编译进去，只是不初始化。
+- `Engine_Config.frame_service`、`command_service`：接收帧请求和标准输入命令的服务登记时用的名字，默认 `"render"` 和 `"game"`。`message.register_service(名字, 编号)` 现在接受任意名字（最多 32 个），`message.get_service(名字)` 按名字查；以前只认 start、render、loader、game 四个。
+
+例子：`testbed/server-headless`（服务器宿主跑一万步）。帧请求的消息由三个参数变成五个，自己实现帧服务的使用方要跟着改。

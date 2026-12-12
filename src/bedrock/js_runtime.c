@@ -29,10 +29,53 @@
 #include <string.h>
 #include "platform.h"
 
-static service_id g_start_service_id = {0};
-static service_id g_render_service_id = {0};
-static service_id g_loader_service_id = {0};
-static service_id g_game_service_id = {0};
+// Services register themselves under a name (message.register_service). The
+// host itself needs two of them: the one frame requests go to and the one
+// standard-input commands go to; which names those are comes from Engine_Config.
+#define MAX_NAMED_SERVICES 32
+static struct { char name[32]; unsigned id; } g_named_services[MAX_NAMED_SERVICES];
+static int g_named_service_count = 0;
+static atomic_flag g_named_services_lock = ATOMIC_FLAG_INIT;  // held for a few instructions at a time
+static void named_services_enter(void) { while (atomic_flag_test_and_set(&g_named_services_lock)) {} }
+static void named_services_leave(void) { atomic_flag_clear(&g_named_services_lock); }
+static service_id g_render_service_id = {0};  // frame requests
+static service_id g_game_service_id = {0};    // standard-input commands, mod scripts
+
+static bool named_service_set(const char *name, unsigned id) {
+  bool ok = true;
+  named_services_enter();
+  int i = 0;
+  while (i < g_named_service_count && strcmp(g_named_services[i].name, name) != 0) i++;
+  if (i == MAX_NAMED_SERVICES || strlen(name) >= sizeof(g_named_services[0].name)) {
+    ok = false;
+  } else {
+    if (i == g_named_service_count) {
+      strcpy(g_named_services[i].name, name);
+      g_named_service_count++;
+    }
+    g_named_services[i].id = id;
+    if (strcmp(name, engine_frame_service_name()) == 0) g_render_service_id.id = id;
+    if (strcmp(name, engine_command_service_name()) == 0) g_game_service_id.id = id;
+  }
+  named_services_leave();
+  return ok;
+}
+
+static unsigned named_service_get(const char *name) {
+  unsigned id = 0;
+  named_services_enter();
+  for (int i = 0; i < g_named_service_count; i++)
+    if (strcmp(g_named_services[i].name, name) == 0) id = g_named_services[i].id;
+  named_services_leave();
+  return id;
+}
+
+static void named_services_clear(void) {
+  named_services_enter();
+  g_named_service_count = 0;
+  g_render_service_id.id = g_game_service_id.id = 0;
+  named_services_leave();
+}
 
 static atomic_int g_render_service_ready = 0;
 #if defined(_WIN32)
@@ -572,9 +615,11 @@ static JSValue js_message_render_frame(JSContext *ctx, JSValueConst self,
   for (const Arc_Module *const *m = arc_engine_modules(); m && *m; m++)
     if ((*m)->before_frame && !(*m)->before_frame())
       return JS_ThrowInternalError(ctx, "module '%s' failed before the frame", (*m)->name);
-  core_render_frame_start();
+  // A server host has no renderer: the frame is the callback and nothing else.
+  const bool gpu = !engine_server_mode();
+  if (gpu) core_render_frame_start();
   JSValue result = JS_Call(ctx, argv[0], JS_UNDEFINED, 0, NULL);
-  core_render_frame_end();
+  if (gpu) core_render_frame_end();
   ++g_gpu_submissions;
   return result;
 }
@@ -597,18 +642,12 @@ static JSValue js_message_register_service(JSContext *ctx,
     return JS_EXCEPTION;
   }
 
-  if (strcmp(name, "start") == 0) {
-    g_start_service_id.id = (unsigned int)sid;
-  } else if (strcmp(name, "render") == 0) {
-    g_render_service_id.id = (unsigned int)sid;
-  } else if (strcmp(name, "loader") == 0) {
-    g_loader_service_id.id = (unsigned int)sid;
-  } else if (strcmp(name, "game") == 0) {
-    g_game_service_id.id = (unsigned int)sid;
-  }
-
+  const bool stored = named_service_set(name, (unsigned int)sid);
+  JSValue result = stored ? JS_UNDEFINED
+      : JS_ThrowRangeError(ctx, "register_service: cannot register '%s' (name too long, or %d names in use)",
+                           name, MAX_NAMED_SERVICES);
   JS_FreeCString(ctx, name);
-  return JS_UNDEFINED;
+  return result;
 }
 
 static JSValue js_message_get_service(JSContext *ctx, JSValueConst this_val,
@@ -621,16 +660,7 @@ static JSValue js_message_get_service(JSContext *ctx, JSValueConst this_val,
   if (!name)
     return JS_EXCEPTION;
 
-  int32_t sid = 0;
-  if (strcmp(name, "start") == 0) {
-    sid = (int32_t)g_start_service_id.id;
-  } else if (strcmp(name, "render") == 0) {
-    sid = (int32_t)g_render_service_id.id;
-  } else if (strcmp(name, "loader") == 0) {
-    sid = (int32_t)g_loader_service_id.id;
-  } else if (strcmp(name, "game") == 0) {
-    sid = (int32_t)g_game_service_id.id;
-  }
+  int32_t sid = (int32_t)named_service_get(name);
 
   JS_FreeCString(ctx, name);
 
@@ -847,8 +877,7 @@ void js_runtime_shutdown(void) {
   g_out_tail = NULL;
   g_out_count = 0;
   atomic_store(&g_frame_acked, 0);
-  g_start_service_id.id = g_render_service_id.id = 0;
-  g_loader_service_id.id = g_game_service_id.id = 0;
+  named_services_clear();
   g_render_ctx_modules_initialized = g_mod_scripts_loaded = 0;
   atomic_store(&g_render_service_ready, 0);
   g_bootstrap_ctx = NULL;
@@ -969,12 +998,16 @@ bool js_runtime_render(void) {
       (acked == g_next_frame || (executed && acked + 1 == g_next_frame)) &&
       engine_frame_rate_allow()) {
     if (++g_next_frame == 0) abort();
-    JSValue args[3] = {JS_NewString(g_context, "frame"),
+    // The frame request carries the simulation steps that have become due
+    // and the step length (both 0 without Engine_Config.sim_step_seconds).
+    JSValue args[5] = {JS_NewString(g_context, "frame"),
       JS_NewUint32(g_context, atomic_load(&g_host_generation)),
-      JS_NewUint32(g_context, g_next_frame)};
+      JS_NewUint32(g_context, g_next_frame),
+      JS_NewUint32(g_context, engine_take_sim_steps()),
+      JS_NewFloat64(g_context, engine_sim_step_seconds())};
     int size = 0;
-    void *data = qjs_seri_pack(g_context, args, 3, &size);
-    for (int i=0;i<3;++i) JS_FreeValue(g_context, args[i]);
+    void *data = qjs_seri_pack(g_context, args, 5, &size);
+    for (int i=0;i<5;++i) JS_FreeValue(g_context, args[i]);
     if (!data) { atomic_store(&g_host_failed, 1); return g_gpu_submissions != before; }
     struct message m = {.from={0}, .to=g_render_service_id,
       .session=0, .type=MESSAGE_REQUEST, .msg=data, .sz=size};

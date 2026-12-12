@@ -24,7 +24,7 @@ globalThis.__BP_VERBOSE__ = false;
  * stdin/external 命令载荷：JSON 对象或原始字符串（字符串没有 cmd 字段，读到 undefined）。
  * @typedef {{ cmd?: string, path?: string, js?: string }} RenderServiceCommand
  * @typedef {RenderServiceCommand | (string & { cmd?: undefined, path?: undefined, js?: undefined })} RenderServiceExternalMsg
- * @typedef {{ _gc: { finalize(): void }, frame(generation: number, frame: number): void, SERVICE_ID: number,
+ * @typedef {{ _gc: { finalize(): void }, frame(generation: number, frame: number, sim_steps?: number, sim_step_seconds?: number): void, SERVICE_ID: number,
  *   external(msg: RenderServiceExternalMsg): void, stdin_command(msg: RenderServiceExternalMsg): void,
  *   file_loaded(msg: unknown): void }} RenderServiceTable
  */
@@ -70,7 +70,7 @@ function render_frame() {
 let rtt_frame_count = 0;
 let rtt_total_us = 0;
 
-S.frame = function (generation, frame) {
+S.frame = function (generation, frame, sim_steps, sim_step_seconds) {
   if (generation !== message.host_generation()) return;
   let success = false;
   try {
@@ -79,6 +79,11 @@ S.frame = function (generation, frame) {
   const frame_t0 = RealTime.realtimeSinceStartupUs();
 
   BlockingTaskQueue.tick();
+
+  // Fixed-step simulation (Engine_Config.sim_step_seconds): the steps that
+  // have become due run before the frame's own callbacks. Without that
+  // setting the host sends 0 steps.
+  for (let i = 0; i < (sim_steps | 0); i++) SimStepCallbacks.runAll(sim_step_seconds);
 
   const logic_t1 = RealTime.realtimeSinceStartupUs();
   const logic_us = logic_t1 - frame_t0;

@@ -119,6 +119,14 @@ extern float g_master_volume;
 // when Engine_Config.fixed_frame_seconds is in effect, the wall clock otherwise.
 double engine_draw_time(void);
 
+// Engine_Config.server_mode, sim_step_seconds, frame_service and command_service as in effect.
+bool engine_server_mode(void);
+double engine_sim_step_seconds(void);
+const char *engine_frame_service_name(void);
+const char *engine_command_service_name(void);
+// Simulation steps that became due since the last call (see Engine_Config.sim_step_seconds).
+unsigned engine_take_sim_steps(void);
+
 // True when the fixed frame clock is in effect; *seconds then receives the
 // frame clock's current time.
 bool engine_fixed_frame_time(double *seconds);

@@ -195,6 +195,36 @@ globalThis.RenderFrameCallbacks = {
   },
 };
 
+// ============================================================================
+// SimStepCallbacks — fixed-step simulation hooks. With
+// Engine_Config.sim_step_seconds set, rt/render_service.js calls runAll(step)
+// once for every step that has become due, before the frame's callbacks; the
+// step length in seconds is the same on every call. Without that setting they
+// are never called.
+// ============================================================================
+type EngineSimStepCallback = { fn: (stepSeconds: number) => void; name: string };
+globalThis.SimStepCallbacks = {
+  _list: [] as EngineSimStepCallback[],
+  steps: 0,  // steps run so far
+  register: function(fn: (stepSeconds: number) => void, name?: string) {
+    if (typeof fn !== 'function') {
+      throw new Error("[SimStepCallbacks] callback must be a function");
+    }
+    this._list.push({ fn: fn, name: name || "anonymous" });
+  },
+  runAll: function(stepSeconds: number) {
+    this.steps += 1;
+    for (const cb of this._list) {
+      try {
+        cb.fn(stepSeconds);
+      } catch (e) {
+        jtask.log.error("[SimStepCallbacks] '" + cb.name + "' threw: " +
+          ((e && (e as Error).message) || String(e)) + "\n" + ((e && (e as Error).stack) || ""));
+      }
+    }
+  },
+};
+
 if (globalThis.__BP_VERBOSE__) {
     jtask.log("[FrameStageCallbacks] loaded");
 }

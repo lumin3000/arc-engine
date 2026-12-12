@@ -77,6 +77,15 @@
       "description": "The physics module without a window: 1,000 loose boxes in 40 towers on a fixed floor, 600 fixed steps, run twice; both runs must end in the same state hash. Prints the average and slowest step time"
     },
     {
+      "name": "server-headless",
+      "dir": "server-headless",
+      "modules": ["core", "physics", "headless"],
+      "windowed": false,
+      "tier": "slow",
+      "budget_seconds": 30,
+      "description": "A server host (Engine_Config.server_mode) on the fixed frame clock: 10,000 fixed simulation steps of 200 loose boxes handed out through SimStepCallbacks; the renderer must never be set up and script must see no graphics binding"
+    },
+    {
       "name": "splat-neutral",
       "dir": "splat-neutral",
       "modules": ["core", "gfx", "splat"],

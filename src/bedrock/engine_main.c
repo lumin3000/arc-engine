@@ -130,6 +130,24 @@ double engine_draw_time(void) {
 
 double engine_fixed_frame_seconds(void) { return s_fixed_frame_seconds; }
 
+static Engine_Config g_cfg;
+static double s_sim_backlog = 0.0;
+
+bool engine_server_mode(void) { return g_cfg.server_mode; }
+double engine_sim_step_seconds(void) { return g_cfg.sim_step_seconds > 0.0 ? g_cfg.sim_step_seconds : 0.0; }
+const char *engine_frame_service_name(void) { return g_cfg.frame_service ? g_cfg.frame_service : "render"; }
+const char *engine_command_service_name(void) { return g_cfg.command_service ? g_cfg.command_service : "game"; }
+
+unsigned engine_take_sim_steps(void) {
+  const double step = engine_sim_step_seconds();
+  if (step <= 0.0) return 0;
+  if (s_fixed_frame_seconds > 0.0) return 1;
+  unsigned steps = (unsigned)(s_sim_backlog / step);
+  s_sim_backlog -= steps * step;
+  if (steps > 5) steps = 5;  // a long stall is not caught up on
+  return steps;
+}
+
 bool engine_fixed_frame_time(double *seconds) {
   if (s_fixed_frame_seconds <= 0.0 || !ctx.gs) return false;
   *seconds = ctx.gs->game_time_elapsed;
@@ -152,7 +170,6 @@ static Game_State _game_state = {0};
 // managed in one place.
 
 static Arc_Engine_State g_engine_state = {0};
-static Engine_Config    g_cfg = {0};
 
 Arc_Engine_State *arc_engine_state(void) { return &g_engine_state; }
 
@@ -205,7 +222,8 @@ static void engine_on_init(void) {
 #endif
   input_state = &_actual_input_state;
 
-  sound_init();
+  if (g_cfg.server_mode) LOG_INFO("[engine] server mode: no renderer, no audio\n");
+  else sound_init();
   stdin_reader_init();
 
   _game_state.zoom_level = g_cfg.zoom_level > 0 ? g_cfg.zoom_level : 2.0f;
@@ -270,10 +288,12 @@ static void engine_on_init(void) {
   // sprite_data.
   if (g_cfg.on_init) g_cfg.on_init();
 
-  render_nearest_sampling = g_cfg.nearest_sampling;
-  render_init();
+  if (!g_cfg.server_mode) {
+    render_nearest_sampling = g_cfg.nearest_sampling;
+    render_init();
 
-  if (g_cfg.on_render_ready) g_cfg.on_render_ready();
+    if (g_cfg.on_render_ready) g_cfg.on_render_ready();
+  }
 
   camera_set_ortho_size(camera_get_main(),
                         g_cfg.base_ortho_size > 0.0f ? g_cfg.base_ortho_size
@@ -403,6 +423,11 @@ static void engine_on_frame(void) {
   if (dt > MIN_FRAME_TIME) dt = MIN_FRAME_TIME;
 
   ctx.delta_t = (float)dt;
+  if (g_cfg.sim_step_seconds > 0.0) {
+    s_sim_backlog += dt;
+    // Steps nobody took for a second are not owed any more.
+    if (s_sim_backlog > 1.0) s_sim_backlog = 1.0;
+  }
   ctx.gs->ticks++;
   ctx.gs->game_time_elapsed = now;
 
@@ -541,7 +566,7 @@ static void engine_on_frame(void) {
   }
 
   Vec2 listener = {ctx.gs->cam_pos[0], ctx.gs->cam_pos[2]};
-  sound_update(listener, g_master_volume);
+  if (!g_cfg.server_mode) sound_update(listener, g_master_volume);
 
   if (g_cfg.on_frame) g_cfg.on_frame(ctx.delta_t);
 
@@ -561,8 +586,10 @@ static void engine_on_cleanup(void) {
   }
   if (g_cfg.on_cleanup) g_cfg.on_cleanup();
   stdin_reader_shutdown();
-  sound_shutdown();
-  sg_shutdown();
+  if (!g_cfg.server_mode) {
+    sound_shutdown();
+    sg_shutdown();
+  }
 #ifdef __EMSCRIPTEN__
   emscripten_async_call(browser_finish_shutdown, NULL, 0);
 #endif
@@ -713,6 +740,13 @@ Arc_Engine *arc_engine_create(const Engine_Config *cfg, int argc, char **argv) {
     fprintf(stderr, "[arc_engine_create] cfg->window_title is required\n");
     return NULL;
   }
+
+#ifndef ARC_HEADLESS
+  if (cfg->server_mode) {
+    fprintf(stderr, "[arc_engine_create] server_mode needs the headless host (build with ARC_HEADLESS)\n");
+    return NULL;
+  }
+#endif
 
   if (!acquire_singleton_lock(cfg, argc, argv)) return NULL;
 

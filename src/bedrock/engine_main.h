@@ -84,6 +84,30 @@ typedef struct {
     // (invalid values are fatal).
     double fixed_frame_seconds;
 
+    // Fixed simulation step in seconds. 0 (the default): no simulation steps,
+    // scripts do everything in their frame callbacks as before. With a value
+    // > 0 every frame request carries the number of whole steps that have
+    // become due, and the frame service runs SimStepCallbacks that many times
+    // before the frame's own callbacks. Simulation written against these steps
+    // runs at the same rate whatever the frame rate is. On the wall clock the
+    // count follows real time (at most 5 a frame, the rest is dropped); on the
+    // fixed frame clock it is exactly 1 for every frame request.
+    double sim_step_seconds;
+
+    // Server host: no renderer and no audio device. Nothing of sokol_gfx or
+    // the sound layer is initialised, on_render_ready is not called and a
+    // frame's GPU section is skipped; frames still run as host beats, so
+    // startup steps, frame callbacks and simulation steps work. Needs the
+    // headless host, and a module selection without script bindings that
+    // touch the GPU. Default false.
+    bool server_mode;
+
+    // Names under which the service that receives frame requests and the one
+    // that receives standard-input commands register themselves
+    // (message.register_service). NULL = "render" and "game".
+    const char *frame_service;
+    const char *command_service;
+
     // Per-resume JavaScript execution timeout budget in milliseconds, enforced
     // on both the bootstrap runtime and every jtask service runtime.
     // 0 = engine default (5000 ms); < 0 = disable execution timeout.
