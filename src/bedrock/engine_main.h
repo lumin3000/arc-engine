@@ -13,6 +13,12 @@ struct Arc_Module;
 // camera controls, stdin command handling, audio updates, and
 // js_runtime rendering. The game customizes behavior via Engine_Config.
 
+// Script bindings of one named service; see Engine_Config.service_bindings.
+typedef struct {
+    const char *service;             // the name the service is created with
+    const char *const *modules;      // NULL-terminated module names; NULL = no engine bindings at all
+} Engine_Service_Bindings;
+
 typedef struct {
     // Window
     const char *window_title;        // required
@@ -144,6 +150,15 @@ typedef struct {
     // installs the bindings of exactly these modules into every JSContext.
     // NULL keeps the registrar-only behaviour.
     const struct Arc_Module *const *modules;
+
+    // Services that must not see the full binding set, for running script
+    // the consumer does not trust. A service created with a listed name gets
+    // the bindings of the listed modules only: no other module, none of the
+    // consumer's bindings (on_register_js_bindings), and no `message` object.
+    // What jtask itself gives every service stays. Terminated by an entry
+    // with service == NULL; NULL = every service gets everything (default).
+    // Needs .modules.
+    const Engine_Service_Bindings *service_bindings;
 
     // Installs engine-provided JS bindings into each JSContext. jtask
     // weak-links js_init_message_module and calls it for every worker

@@ -35,4 +35,10 @@ const Arc_Module *const *arc_engine_modules(void);
 // Runs register_bindings of every module in the installed table.
 void arc_engine_register_module_bindings(JSContext *js_ctx);
 
+// Engine_Config.service_bindings: true when the service with this name is
+// listed there. Its bindings are then exactly those of the modules that
+// arc_engine_register_service_bindings installs.
+bool arc_engine_service_is_restricted(const char *service);
+void arc_engine_register_service_bindings(JSContext *js_ctx, const char *service);
+
 #endif

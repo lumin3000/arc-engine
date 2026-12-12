@@ -641,6 +641,16 @@ static JSValue js_message_get_service(JSContext *ctx, JSValueConst this_val,
 }
 
 int js_init_message_module(JSContext *ctx) {
+  // A service listed in Engine_Config.service_bindings runs script the
+  // consumer does not trust: it gets the bindings of its listed modules and
+  // nothing else from the host.
+  {
+    const char *service = jtask_service_label(ctx);
+    if (arc_engine_service_is_restricted(service)) {
+      arc_engine_register_service_bindings(ctx, service);
+      return 0;
+    }
+  }
   JSValue global = JS_GetGlobalObject(ctx);
   JSValue msg_obj = JS_NewObject(ctx);
 

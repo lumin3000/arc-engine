@@ -163,6 +163,25 @@ const Arc_Module *const *arc_engine_use_modules(const Arc_Module *const *table) 
 
 const Arc_Module *const *arc_engine_modules(void) { return g_engine_state.modules; }
 
+static const Engine_Service_Bindings *find_service_bindings(const char *service) {
+  if (!service || !g_cfg.service_bindings) return NULL;
+  for (const Engine_Service_Bindings *b = g_cfg.service_bindings; b->service; b++)
+    if (strcmp(b->service, service) == 0) return b;
+  return NULL;
+}
+
+bool arc_engine_service_is_restricted(const char *service) {
+  return find_service_bindings(service) != NULL;
+}
+
+void arc_engine_register_service_bindings(JSContext *js_ctx, const char *service) {
+  const Engine_Service_Bindings *b = find_service_bindings(service);
+  if (!b || !b->modules) return;
+  for (const char *const *name = b->modules; *name; name++)
+    for (const Arc_Module *const *m = g_engine_state.modules; m && *m; m++)
+      if (strcmp((*m)->name, *name) == 0 && (*m)->register_bindings) (*m)->register_bindings(js_ctx);
+}
+
 void arc_engine_register_module_bindings(JSContext *js_ctx) {
   const Arc_Module *const *m = g_engine_state.modules;
   for (; m && *m; m++)
