@@ -186,6 +186,7 @@ the header used by these builds and has not received this local extension.
 - 固定步长：时间只按 `PHYSICS_STEP_SECONDS`（1/60 秒）整步推进。`physics_update(秒, 最多几步)` 把时间加进账里，够一步就走一步。同样的调用、同样的顺序，结果相同。
 - 刚体：`physics_add_box`（固定或可动的方块）、`physics_remove_body`、设置和读取位姿、设速度、加冲量；`physics_get_transforms` 一次读一批。
 - 角色控制器：`physics_add_character`（直立胶囊，位置是脚底）、`physics_character_move`（想要的水平速度，起跳速度大于 0 且站在东西上时跳一次）、`physics_character_state`、`physics_character_teleport`。角色能站在刚体上，会推动可动刚体。
+- `physics_character_velocity` 读角色的速度；`physics_character_set` 把角色放到指定位置并给定速度，同时重新算它和地面的接触（联机时客户端按服务器发来的状态摆放自己的角色用）。脚本侧 `physics.character_state` 多返回 `vx`、`vy`、`vz`，新增 `physics.character_set`。
 - 查询：`physics_raycast` 返回命中的刚体、距离、命中点和法线。只有射线，形状查询还没做。
 - `physics_state_hash`：全部刚体的位置、朝向、速度的哈希，用来比两次运行。`physics_reset` 换一个全新的世界。
 - 构建：`ARC_ENGINE_PHYSICS_SOURCES` 是 Jolt 加封装的 C++17 源文件，必须整套用 `ARC_ENGINE_PHYSICS_CXXFLAGS` 编译（例子见 `testbed/physics-stack/Makefile`）。初始化和关闭由模块入口表做，要传 `Engine_Config.modules`。

@@ -112,7 +112,7 @@ static JSValue js_character_move(JSContext *ctx, JSValueConst this_val, int argc
   return JS_UNDEFINED;
 }
 
-// physics.character_state(character) -> {x, y, z, on_ground} or null
+// physics.character_state(character) -> {x, y, z, on_ground, vx, vy, vz} or null
 static JSValue js_character_state(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
   ARGS(1, "physics.character_state(character)");
   uint32_t id;
@@ -125,6 +125,11 @@ static JSValue js_character_state(JSContext *ctx, JSValueConst this_val, int arg
   JS_SetPropertyStr(ctx, obj, "y", JS_NewFloat64(ctx, feet[1]));
   JS_SetPropertyStr(ctx, obj, "z", JS_NewFloat64(ctx, feet[2]));
   JS_SetPropertyStr(ctx, obj, "on_ground", JS_NewBool(ctx, on_ground));
+  float velocity[3] = {0, 0, 0};
+  physics_character_velocity(id, velocity);
+  JS_SetPropertyStr(ctx, obj, "vx", JS_NewFloat64(ctx, velocity[0]));
+  JS_SetPropertyStr(ctx, obj, "vy", JS_NewFloat64(ctx, velocity[1]));
+  JS_SetPropertyStr(ctx, obj, "vz", JS_NewFloat64(ctx, velocity[2]));
   return obj;
 }
 
@@ -134,6 +139,16 @@ static JSValue js_character_teleport(JSContext *ctx, JSValueConst this_val, int 
   float v[3];
   if (body_id(ctx, argv[0], &id) || floats(ctx, argv + 1, 3, v)) return JS_EXCEPTION;
   physics_character_teleport(id, v);
+  return JS_UNDEFINED;
+}
+
+// physics.character_set(character, feetX, feetY, feetZ, vx, vy, vz)
+static JSValue js_character_set(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+  ARGS(7, "physics.character_set(character, feetX, feetY, feetZ, vx, vy, vz)");
+  uint32_t id;
+  float v[6];
+  if (body_id(ctx, argv[0], &id) || floats(ctx, argv + 1, 6, v)) return JS_EXCEPTION;
+  physics_character_set(id, &v[0], &v[3]);
   return JS_UNDEFINED;
 }
 
@@ -215,6 +230,7 @@ int js_init_physics_module(JSContext *ctx) {
   FN("character_move", js_character_move, 4);
   FN("character_state", js_character_state, 1);
   FN("character_teleport", js_character_teleport, 4);
+  FN("character_set", js_character_set, 7);
   FN("update", js_update, 2);
   FN("step_count", js_step_count, 0);
   FN("raycast", js_raycast, 7);

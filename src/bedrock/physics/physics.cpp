@@ -312,6 +312,28 @@ void physics_character_teleport(uint32_t character, const float feet[3]) {
   it->second.character->SetLinearVelocity(Vec3::sZero());
 }
 
+bool physics_character_velocity(uint32_t character, float velocity[3]) {
+  std::lock_guard<std::mutex> guard(g_lock);
+  if (!g_world) return false;
+  auto it = g_world->characters.find(character);
+  if (it == g_world->characters.end()) return false;
+  put(it->second.character->GetLinearVelocity(), velocity);
+  return true;
+}
+
+void physics_character_set(uint32_t character, const float feet[3], const float velocity[3]) {
+  std::lock_guard<std::mutex> guard(g_lock);
+  if (!g_world) return;
+  auto it = g_world->characters.find(character);
+  if (it == g_world->characters.end()) return;
+  World &w = *g_world;
+  CharacterVirtual &c = *it->second.character;
+  c.SetPosition(RVec3(v3(feet)));
+  c.SetLinearVelocity(v3(velocity));
+  c.RefreshContacts(w.system.GetDefaultBroadPhaseLayerFilter(Layers::MOVING), w.system.GetDefaultLayerFilter(Layers::MOVING),
+                    BodyFilter(), ShapeFilter(), w.temp);
+}
+
 int physics_update(float seconds, int max_steps) {
   std::lock_guard<std::mutex> guard(g_lock);
   if (!g_world || !(seconds > 0.0f)) return 0;

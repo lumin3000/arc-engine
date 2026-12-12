@@ -43,6 +43,10 @@ void physics_remove_character(uint32_t character);
 void physics_character_move(uint32_t character, float vx, float vz, float jump_speed);
 bool physics_character_state(uint32_t character, float feet[3], bool *on_ground);
 void physics_character_teleport(uint32_t character, const float feet[3]);
+// Velocity of the character, and putting it somewhere with a given velocity (what a client does
+// with the state a server sends it). Its contact with the ground is worked out anew.
+bool physics_character_velocity(uint32_t character, float velocity[3]);
+void physics_character_set(uint32_t character, const float feet[3], const float velocity[3]);
 
 // Adds `seconds` to the clock and runs every whole fixed step that has become due (at most
 // max_steps; the rest of the backlog is dropped). Returns the number of steps run.
