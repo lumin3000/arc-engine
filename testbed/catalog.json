@@ -49,6 +49,25 @@
       "description": "The 2D pipeline on its own, built from modules.mk and the module entry table with the engine's stub user_fragment.glsl: 72 sprite-batch rectangles, one line of SDF text and one ImGui window in a 640x360 Metal window on the fixed frame clock. The screenshot must match expected/macos/scene.png; the bundle must hold no colony scripts and the binary no splat"
     },
     {
+      "name": "scene3d-basic",
+      "dir": "scene3d",
+      "modules": ["core", "gfx", "scene3d"],
+      "windowed": true,
+      "tier": "slow",
+      "budget_seconds": 10,
+      "description": "The scene3d module on its own in a 640x360 Metal window on the fixed frame clock: a ground slab, a ring of rotated boxes and a tower under a perspective camera with a sun and one shadow map. The screenshot must match expected/macos/scene.png and all 18 boxes must be inside the frustum"
+    },
+    {
+      "name": "scene3d-stress",
+      "dir": "scene3d",
+      "target": "test-stress",
+      "modules": ["core", "gfx", "scene3d"],
+      "windowed": true,
+      "tier": "slow",
+      "budget_seconds": 15,
+      "description": "100,000 boxes in view of the scene3d camera in a 1280x720 Metal window on the wall clock: all must be drawn; prints the average frame interval and the module's CPU time per frame"
+    },
+    {
       "name": "splat-neutral",
       "dir": "splat-neutral",
       "modules": ["core", "gfx", "splat"],

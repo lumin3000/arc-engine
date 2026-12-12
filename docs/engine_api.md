@@ -168,3 +168,13 @@ the header used by these builds and has not received this local extension.
 
 - 用 `modules.mk` 的使用方：源文件清单自动跟上。自己写着色器头文件依赖的，要给 `bedrock/gfx/sprite_batch.o` 加上对 `generated_shader.h` 的依赖（或直接用 `ARC_SHADER_USERS_generated`）。
 - 手写源文件清单的使用方：在 `draw.c` 旁边加上 `bedrock/gfx/sprite_batch.c`。
+
+## 三维场景模块 scene3d（2026-12-11）
+
+可选模块，依赖 gfx，和二维精灵、splat 并列。接口在 `bedrock/scene3d/scene3d.h`，脚本侧是 `globalThis.scene3d`。世界坐标右手系，y 向上。
+
+- 内容：透视相机、深度、背面剔除、一盏方向光加一张 2048 的阴影图（3×3 柔化）、按包围球做的视锥剔除、每帧上传的实例缓冲。现在只画方块，上限 `SCENE3D_MAX_BOXES`（131072）。
+- 接入：使用方在 `ARC_MODULES` 里选 scene3d，设 `Engine_Config.consumer_camera = true`，并把两个帧钩子接上：`.on_pre_pass_render = scene3d_prepare`（剔除、上传、阴影通道），`.on_post_mesh_render = scene3d_draw`（交换链通道里的受光绘制）。模块的初始化和关闭由模块入口表做，所以要传 `Engine_Config.modules`。
+- 脚本接口：`scene3d.set_camera(eyeX, eyeY, eyeZ, targetX, targetY, targetZ, [fovY 度, near, far])`、`scene3d.set_sun(dirX, dirY, dirZ, r, g, b, ambient)`（方向指向太阳）、`scene3d.set_shadow_range(半边长)`（阴影覆盖相机目标点周围的正方形，0 关闭）、`scene3d.set_boxes(Float32Array, count)`（每个方块 `scene3d.BOX_FLOATS` 个浮点数：中心、半边长、四元数 xyzw、颜色 rgba；整体替换场景）、`scene3d.stats()`。设置函数可在任意线程调用，下一次 `scene3d_prepare` 起生效。
+- 实测（`testbed/scene3d`，`make test-stress`，本机 Metal，1280×720）：十万个方块全部在视野内，帧间隔 8.34 毫秒（屏幕刷新率封顶），模块每帧 CPU 时间 2.44 毫秒。
+- 还没做：方块以外的网格和多种顶点格式、管线缓存键扩展、离屏目标、多级阴影。阴影图的坐标换算按 Metal 和 D3D 写，GL 没试。

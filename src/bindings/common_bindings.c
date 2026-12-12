@@ -77,6 +77,18 @@ static void audio_register(JSContext *ctx) { js_init_audio_module(ctx); }
 static const Arc_Module module_audio = {.name = "audio", .register_bindings = audio_register};
 #endif
 
+#ifdef ARC_MODULE_SCENE3D
+#include "bedrock/scene3d/scene3d.h"
+#include "scene3d_bindings.h"
+static void scene3d_register(JSContext *ctx) { js_init_scene3d_module(ctx); }
+static const Arc_Module module_scene3d = {
+    .name = "scene3d",
+    .init = scene3d_init,
+    .shutdown = scene3d_shutdown,
+    .register_bindings = scene3d_register,
+};
+#endif
+
 static const Arc_Module *const selected_modules[] = {
     &module_core,
 #ifdef ARC_MODULE_GFX
@@ -96,6 +108,9 @@ static const Arc_Module *const selected_modules[] = {
 #endif
 #ifdef ARC_MODULE_AUDIO
     &module_audio,
+#endif
+#ifdef ARC_MODULE_SCENE3D
+    &module_scene3d,
 #endif
     NULL,
 };

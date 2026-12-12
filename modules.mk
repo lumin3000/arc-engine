@@ -43,7 +43,7 @@
 # gfx, text, imgui, input and audio by name, so their host sources
 # (ARC_HOST_LINKED below) are compiled for every consumer. For those modules the
 # selection decides the script bindings, the scripts and the defines. For the
-# other modules (sprite2d, splat, anim, noise, headless) it decides every file;
+# other modules (sprite2d, splat, anim, noise, scene3d, headless) it decides every file;
 # without sprite2d the renderer links an empty sprite batch. A module
 # leaves ARC_HOST_LINKED when the kernel stops naming it.
 
@@ -57,7 +57,7 @@ endif
 ARC_SRC := $(ENGINE_DIR)/src
 ARC_EXT := $(ENGINE_DIR)/external
 
-ARC_ALL_MODULES := core gfx sprite2d text imgui input audio splat anim noise colony headless
+ARC_ALL_MODULES := core gfx sprite2d text imgui input audio splat anim noise scene3d colony headless
 ARC_HOST_LINKED := gfx text imgui input audio
 
 # --- dependencies -----------------------------------------------------------
@@ -73,6 +73,7 @@ ARC_DEPS_anim     := gfx
 ARC_DEPS_noise    := core
 ARC_DEPS_colony   := core
 ARC_DEPS_headless := core
+ARC_DEPS_scene3d  := gfx
 
 # --- host sources (src/bedrock, src/types.c) --------------------------------
 ARC_HOST_core := \
@@ -120,6 +121,8 @@ ARC_HOST_anim := \
 ARC_HOST_noise := \
     $(ARC_SRC)/bedrock/noise/noise.c
 ARC_HOST_colony :=
+ARC_HOST_scene3d := \
+    $(ARC_SRC)/bedrock/scene3d/scene3d.c
 ARC_HOST_headless := \
     $(ARC_SRC)/bedrock/engine_headless.c
 
@@ -143,6 +146,8 @@ ARC_BIND_input := \
     $(ARC_SRC)/bindings/input_bindings.c
 ARC_BIND_audio := \
     $(ARC_SRC)/bindings/audio_bindings.c
+ARC_BIND_scene3d := \
+    $(ARC_SRC)/bindings/scene3d_bindings.c
 
 # --- C++ --------------------------------------------------------------------
 ARC_CXX_imgui := \
@@ -186,6 +191,7 @@ ARC_SHADER_gfx   := $(ARC_SRC)/shader/shader_core.glsl $(ARC_SRC)/shader/shader_
 ARC_SHADER_text  := $(ARC_SRC)/shader/sdftext.glsl
 ARC_SHADER_splat := $(ARC_SRC)/shader/splat.glsl
 ARC_SHADER_anim  := $(ARC_SRC)/shader/skinned.glsl
+ARC_SHADER_scene3d := $(ARC_SRC)/shader/scene3d.glsl
 
 # --- scripts (directories under scripts/, bundled in this order) ------------
 ARC_SCRIPTS_core     := bedrock config
@@ -205,6 +211,7 @@ ARC_UPPER_anim := ANIM
 ARC_UPPER_noise := NOISE
 ARC_UPPER_colony := COLONY
 ARC_UPPER_headless := HEADLESS
+ARC_UPPER_scene3d := SCENE3D
 
 # --- resolution -------------------------------------------------------------
 ARC_UNKNOWN_MODULES := $(filter-out $(ARC_ALL_MODULES),$(ARC_MODULES))
@@ -237,6 +244,7 @@ ARC_SHADER_USERS_generated := bedrock/gfx/render bedrock/gfx/graphics bedrock/gf
 ARC_SHADER_USERS_sdftext   := bedrock/gfx/sdf_text_pipeline
 ARC_SHADER_USERS_skinned   := bedrock/ozz/ozzutil
 ARC_SHADER_USERS_splat     := bedrock/splat/splat bedrock/splat/artmesh bedrock/splat/artsurface
+ARC_SHADER_USERS_scene3d   := bedrock/scene3d/scene3d
 
 ifdef ARC_SHADER_STAGE
 SOKOL_SHDC            ?= sokol-shdc
@@ -253,12 +261,14 @@ ARC_GENERATED_SHADER := $(ARC_SHADER_STAGE)/generated_shader.h
 ARC_SDFTEXT_SHADER   := $(ARC_SHADER_STAGE)/sdftext_shader.h
 ARC_SKINNED_SHADER   := $(ARC_SHADER_STAGE)/skinned_shader.h
 ARC_SPLAT_SHADER     := $(ARC_SHADER_STAGE)/splat_shader.h
+ARC_SCENE3D_SHADER   := $(ARC_SHADER_STAGE)/scene3d_shader.h
 
 ARC_ENGINE_SHADER_HEADERS := \
     $(if $(filter gfx,$(ARC_HOST_MODULES)),$(ARC_GENERATED_SHADER)) \
     $(if $(filter text,$(ARC_HOST_MODULES)),$(ARC_SDFTEXT_SHADER)) \
     $(if $(filter anim,$(ARC_HOST_MODULES)),$(ARC_SKINNED_SHADER)) \
-    $(if $(filter splat,$(ARC_HOST_MODULES)),$(ARC_SPLAT_SHADER))
+    $(if $(filter splat,$(ARC_HOST_MODULES)),$(ARC_SPLAT_SHADER)) \
+    $(if $(filter scene3d,$(ARC_HOST_MODULES)),$(ARC_SCENE3D_SHADER))
 
 # Each header is also copied to where the engine sources that use a
 # directory-qualified include expect it (bedrock/gfx/, bedrock/ozz/).
@@ -286,6 +296,10 @@ $(ARC_SPLAT_SHADER): $(ARC_SRC)/shader/splat.glsl $(ARC_SPLAT_USER)
 	cp $(ARC_SRC)/shader/splat.glsl $(ARC_SHADER_STAGE)/splat.glsl
 	cp $(ARC_SPLAT_USER) $(ARC_SHADER_STAGE)/splat_user.glsl
 	$(SOKOL_SHDC) --input $(ARC_SHADER_STAGE)/splat.glsl --output $(ARC_SPLAT_SHADER) --slang $(ARC_SPLAT_SLANG) --format sokol
+
+$(ARC_SCENE3D_SHADER): $(ARC_SRC)/shader/scene3d.glsl
+	@mkdir -p $(ARC_SHADER_STAGE)
+	$(SOKOL_SHDC) --input $(ARC_SRC)/shader/scene3d.glsl --output $(ARC_SCENE3D_SHADER) --slang $(ARC_SHADER_SLANG) --format sokol
 
 .DEFAULT_GOAL := $(ARC_SAVED_DEFAULT_GOAL)
 endif
