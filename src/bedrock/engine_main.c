@@ -128,6 +128,14 @@ double engine_draw_time(void) {
   return s_fixed_frame_seconds > 0.0 ? ctx.gs->game_time_elapsed : seconds_since_init();
 }
 
+double engine_fixed_frame_seconds(void) { return s_fixed_frame_seconds; }
+
+bool engine_fixed_frame_time(double *seconds) {
+  if (s_fixed_frame_seconds <= 0.0 || !ctx.gs) return false;
+  *seconds = ctx.gs->game_time_elapsed;
+  return true;
+}
+
 int window_w = DEFAULT_WINDOW_WIDTH;
 int window_h = DEFAULT_WINDOW_HEIGHT;
 int g_log_level = LOG_LEVEL_NORMAL;

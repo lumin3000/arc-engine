@@ -11,3 +11,6 @@
 	path = external/ozz-animation
 	url = https://github.com/guillaumeblanc/ozz-animation.git
 	branch = master
+[submodule "external/JoltPhysics"]
+	path = external/JoltPhysics
+	url = https://github.com/jrouwe/JoltPhysics.git

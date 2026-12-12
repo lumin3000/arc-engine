@@ -12,6 +12,8 @@
 #   ARC_ENGINE_CXX_SOURCES  C++ sources built with the consumer's ordinary C++ flags
 #   ARC_ENGINE_OZZ_SOURCES  C++17 sources that need the ozz include directories (anim)
 #   ARC_ENGINE_OZZ_INCLUDES the -I flags those sources need
+#   ARC_ENGINE_PHYSICS_SOURCES   C++17 sources of the physics module (Jolt and the wrapper)
+#   ARC_ENGINE_PHYSICS_CXXFLAGS  the complete flags those sources are compiled with
 #   ARC_ENGINE_SHADERS      engine shader sources the selection compiles
 #   ARC_ENGINE_SHADER_HEADERS  generated shader headers (only with ARC_SHADER_STAGE, see below)
 #   ARC_ENGINE_SCRIPT_DIRS  directories under scripts/ to bundle, in load order
@@ -43,7 +45,7 @@
 # gfx, text, imgui, input and audio by name, so their host sources
 # (ARC_HOST_LINKED below) are compiled for every consumer. For those modules the
 # selection decides the script bindings, the scripts and the defines. For the
-# other modules (sprite2d, splat, anim, noise, scene3d, headless) it decides every file;
+# other modules (sprite2d, splat, anim, noise, scene3d, physics, headless) it decides every file;
 # without sprite2d the renderer links an empty sprite batch. A module
 # leaves ARC_HOST_LINKED when the kernel stops naming it.
 
@@ -57,7 +59,7 @@ endif
 ARC_SRC := $(ENGINE_DIR)/src
 ARC_EXT := $(ENGINE_DIR)/external
 
-ARC_ALL_MODULES := core gfx sprite2d text imgui input audio splat anim noise scene3d colony headless
+ARC_ALL_MODULES := core gfx sprite2d text imgui input audio splat anim noise scene3d physics colony headless
 ARC_HOST_LINKED := gfx text imgui input audio
 
 # --- dependencies -----------------------------------------------------------
@@ -74,6 +76,7 @@ ARC_DEPS_noise    := core
 ARC_DEPS_colony   := core
 ARC_DEPS_headless := core
 ARC_DEPS_scene3d  := gfx
+ARC_DEPS_physics  := core
 
 # --- host sources (src/bedrock, src/types.c) --------------------------------
 ARC_HOST_core := \
@@ -148,6 +151,8 @@ ARC_BIND_audio := \
     $(ARC_SRC)/bindings/audio_bindings.c
 ARC_BIND_scene3d := \
     $(ARC_SRC)/bindings/scene3d_bindings.c
+ARC_BIND_physics := \
+    $(ARC_SRC)/bindings/physics_bindings.c
 
 # --- C++ --------------------------------------------------------------------
 ARC_CXX_imgui := \
@@ -186,6 +191,13 @@ ARC_OZZ_anim := \
     $(ARC_OZZ_DIR)/samples/framework/mesh.cc \
     $(ARC_SRC)/bedrock/ozz/ozzutil.cc
 
+# physics: Jolt (external/JoltPhysics) and the engine's wrapper around it. All
+# of it is C++17 and must be compiled with ARC_ENGINE_PHYSICS_CXXFLAGS: Jolt's
+# headers change layout with its defines, so library and wrapper share one set.
+ARC_JOLT_DIR := $(ARC_EXT)/JoltPhysics
+include $(ARC_EXT)/jolt_sources.mk
+ARC_PHYSICS_physics := $(ARC_JOLT_SOURCES) $(ARC_SRC)/bedrock/physics/physics.cpp
+
 # --- shaders ----------------------------------------------------------------
 ARC_SHADER_gfx   := $(ARC_SRC)/shader/shader_core.glsl $(ARC_SRC)/shader/shader_utils.glsl
 ARC_SHADER_text  := $(ARC_SRC)/shader/sdftext.glsl
@@ -212,6 +224,7 @@ ARC_UPPER_noise := NOISE
 ARC_UPPER_colony := COLONY
 ARC_UPPER_headless := HEADLESS
 ARC_UPPER_scene3d := SCENE3D
+ARC_UPPER_physics := PHYSICS
 
 # --- resolution -------------------------------------------------------------
 ARC_UNKNOWN_MODULES := $(filter-out $(ARC_ALL_MODULES),$(ARC_MODULES))
@@ -232,6 +245,8 @@ ARC_ENGINE_SOURCES     := $(foreach m,$(ARC_HOST_MODULES),$(ARC_HOST_$(m))) \
                           $(foreach m,$(ARC_MODULES_RESOLVED),$(ARC_BIND_$(m)))
 ARC_ENGINE_CXX_SOURCES := $(foreach m,$(ARC_HOST_MODULES),$(ARC_CXX_$(m)))
 ARC_ENGINE_OZZ_SOURCES := $(foreach m,$(ARC_MODULES_RESOLVED),$(ARC_OZZ_$(m)))
+ARC_ENGINE_PHYSICS_SOURCES  := $(foreach m,$(ARC_MODULES_RESOLVED),$(ARC_PHYSICS_$(m)))
+ARC_ENGINE_PHYSICS_CXXFLAGS := -std=c++17 -O2 -DNDEBUG -fno-exceptions -fno-rtti -I$(ARC_JOLT_DIR) -I$(ARC_SRC)
 ARC_ENGINE_OZZ_INCLUDES := -I$(ARC_OZZ_DIR)/include -I$(ARC_OZZ_DIR)/src -I$(ARC_OZZ_DIR)/samples
 ARC_ENGINE_SHADERS     := $(foreach m,$(ARC_HOST_MODULES),$(ARC_SHADER_$(m)))
 ARC_ENGINE_SCRIPT_DIRS := $(filter $(foreach m,$(ARC_MODULES_RESOLVED),$(ARC_SCRIPTS_$(m))),$(ARC_SCRIPT_ORDER))

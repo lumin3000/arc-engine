@@ -14,6 +14,7 @@ Snapshot date: 2026-12-11 (first recorded 2026-04-24, when the engine was extrac
 | sokol | source in-tree | Oct 2025 snapshot |
 | stb | source in-tree | image 2.30 / ds 0.67 |
 | miniaudio | source in-tree | 0.11.25 (+ bundled stb_vorbis.c) |
+| JoltPhysics | git submodule | v5.7.0 |
 
 The pins are what `git submodule status` reports at the snapshot date.
 
@@ -29,6 +30,7 @@ The pins are what `git submodule status` reports at the snapshot date.
 | stb_image | Public domain | https://github.com/nothings/stb |
 | stb_ds | Public domain | https://github.com/nothings/stb |
 | miniaudio | Public domain (Unlicense) or MIT-0 | https://github.com/mackron/miniaudio |
+| JoltPhysics | MIT | https://github.com/jrouwe/JoltPhysics |
 
 ## Notes
 
@@ -40,3 +42,5 @@ The pins are what `git submodule status` reports at the snapshot date.
 - **miniaudio**: Single-header audio backend for `src/bedrock/sound/sound.h`. Version from
   `MA_VERSION_*` defines in `miniaudio/miniaudio.h`. Replaced FMOD (removed in 48fc282).
 - **cimgui**: C wrapper around Dear ImGui. Version from `IMGUI_VERSION` define in `imgui/imgui.h`.
+- **JoltPhysics**: Rigid body physics behind `src/bedrock/physics/physics.h`. Pinned to the release tag; its
+  source list for the build is `external/jolt_sources.mk`, copied from `Jolt/Jolt.cmake`.

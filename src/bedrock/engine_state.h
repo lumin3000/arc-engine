@@ -119,6 +119,13 @@ extern float g_master_volume;
 // when Engine_Config.fixed_frame_seconds is in effect, the wall clock otherwise.
 double engine_draw_time(void);
 
+// True when the fixed frame clock is in effect; *seconds then receives the
+// frame clock's current time.
+bool engine_fixed_frame_time(double *seconds);
+
+// Engine_Config.fixed_frame_seconds as in effect (after the environment override); 0 on the wall clock.
+double engine_fixed_frame_seconds(void);
+
 char **app_get_argv(void);
 int    app_get_argc(void);
 

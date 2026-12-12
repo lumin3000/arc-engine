@@ -23,6 +23,7 @@
 #include <pthread.h>
 #endif
 #include <stdatomic.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -521,6 +522,11 @@ static JSValue js_message_load_mod_scripts(JSContext *ctx,
 
 static JSValue js_message_now(JSContext *ctx, JSValueConst this_val, int argc,
                               JSValueConst *argv) {
+  // On the fixed frame clock scripts see frame time, so the frame delta they
+  // compute from this is the fixed step and not how long the frame really took.
+  double frame_seconds;
+  if (engine_fixed_frame_time(&frame_seconds))
+    return JS_NewBigUint64(ctx, (uint64_t)llround(frame_seconds * 1e6));
   return JS_NewBigUint64(ctx, get_time_us());
 }
 

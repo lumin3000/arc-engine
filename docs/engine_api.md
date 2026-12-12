@@ -178,3 +178,20 @@ the header used by these builds and has not received this local extension.
 - 脚本接口：`scene3d.set_camera(eyeX, eyeY, eyeZ, targetX, targetY, targetZ, [fovY 度, near, far])`、`scene3d.set_sun(dirX, dirY, dirZ, r, g, b, ambient)`（方向指向太阳）、`scene3d.set_shadow_range(半边长)`（阴影覆盖相机目标点周围的正方形，0 关闭）、`scene3d.set_boxes(Float32Array, count)`（每个方块 `scene3d.BOX_FLOATS` 个浮点数：中心、半边长、四元数 xyzw、颜色 rgba；整体替换场景）、`scene3d.stats()`。设置函数可在任意线程调用，下一次 `scene3d_prepare` 起生效。
 - 实测（`testbed/scene3d`，`make test-stress`，本机 Metal，1280×720）：十万个方块全部在视野内，帧间隔 8.34 毫秒（屏幕刷新率封顶），模块每帧 CPU 时间 2.44 毫秒。
 - 还没做：方块以外的网格和多种顶点格式、管线缓存键扩展、离屏目标、多级阴影。阴影图的坐标换算按 Metal 和 D3D 写，GL 没试。
+
+## 物理模块 physics（2026-12-11）
+
+可选模块，只依赖 core（无窗口也能用），封装 Jolt（`external/JoltPhysics` 子模块，v5.7.0）。接口在 `bedrock/physics/physics.h`，脚本侧是 `globalThis.physics`。一个进程一个世界；坐标右手系，y 向上，单位米；四元数 xyzw。
+
+- 固定步长：时间只按 `PHYSICS_STEP_SECONDS`（1/60 秒）整步推进。`physics_update(秒, 最多几步)` 把时间加进账里，够一步就走一步。同样的调用、同样的顺序，结果相同。
+- 刚体：`physics_add_box`（固定或可动的方块）、`physics_remove_body`、设置和读取位姿、设速度、加冲量；`physics_get_transforms` 一次读一批。
+- 角色控制器：`physics_add_character`（直立胶囊，位置是脚底）、`physics_character_move`（想要的水平速度，起跳速度大于 0 且站在东西上时跳一次）、`physics_character_state`、`physics_character_teleport`。角色能站在刚体上，会推动可动刚体。
+- 查询：`physics_raycast` 返回命中的刚体、距离、命中点和法线。只有射线，形状查询还没做。
+- `physics_state_hash`：全部刚体的位置、朝向、速度的哈希，用来比两次运行。`physics_reset` 换一个全新的世界。
+- 构建：`ARC_ENGINE_PHYSICS_SOURCES` 是 Jolt 加封装的 C++17 源文件，必须整套用 `ARC_ENGINE_PHYSICS_CXXFLAGS` 编译（例子见 `testbed/physics-stack/Makefile`）。初始化和关闭由模块入口表做，要传 `Engine_Config.modules`。
+- 实测（`testbed/physics-stack`，本机）：一千个可动方块叠成 40 座塔，600 步，平均每步 0.44 到 0.48 毫秒，最慢一步 1.74 毫秒；两次运行状态哈希相同。
+- 只在 macOS 上编过。浏览器端没试（Jolt 要线程）。
+
+## 固定帧时钟下的脚本时间（2026-12-11）
+
+固定帧时钟生效时，`message.now()` 返回帧时钟的时间（微秒），不再是墙钟，所以渲染服务算给帧回调的 `dt`（毫秒）是固定步长的整数倍。倍数取决于两次脚本帧之间过了几个引擎帧，各次运行不一定相同；要逐帧可复现的使用方应当按脚本帧计数，每帧固定走一步（`engine_fixed_frame_seconds()` 给出步长）。墙钟模式行为不变。

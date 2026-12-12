@@ -68,6 +68,15 @@
       "description": "100,000 boxes in view of the scene3d camera in a 1280x720 Metal window on the wall clock: all must be drawn; prints the average frame interval and the module's CPU time per frame"
     },
     {
+      "name": "physics-stack",
+      "dir": "physics-stack",
+      "modules": ["core", "physics", "headless"],
+      "windowed": false,
+      "tier": "slow",
+      "budget_seconds": 20,
+      "description": "The physics module without a window: 1,000 loose boxes in 40 towers on a fixed floor, 600 fixed steps, run twice; both runs must end in the same state hash. Prints the average and slowest step time"
+    },
+    {
       "name": "splat-neutral",
       "dir": "splat-neutral",
       "modules": ["core", "gfx", "splat"],

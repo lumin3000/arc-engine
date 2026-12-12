@@ -89,6 +89,18 @@ static const Arc_Module module_scene3d = {
 };
 #endif
 
+#ifdef ARC_MODULE_PHYSICS
+#include "bedrock/physics/physics.h"
+#include "physics_bindings.h"
+static void physics_register(JSContext *ctx) { js_init_physics_module(ctx); }
+static const Arc_Module module_physics = {
+    .name = "physics",
+    .init = physics_init,
+    .shutdown = physics_shutdown,
+    .register_bindings = physics_register,
+};
+#endif
+
 static const Arc_Module *const selected_modules[] = {
     &module_core,
 #ifdef ARC_MODULE_GFX
@@ -111,6 +123,9 @@ static const Arc_Module *const selected_modules[] = {
 #endif
 #ifdef ARC_MODULE_SCENE3D
     &module_scene3d,
+#endif
+#ifdef ARC_MODULE_PHYSICS
+    &module_physics,
 #endif
     NULL,
 };
