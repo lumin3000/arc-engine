@@ -86,6 +86,27 @@ static JSValue js_is_active(JSContext *ctx, JSValueConst this_val, int argc, JSV
   return JS_NewBool(ctx, physics_is_active(id));
 }
 
+// physics.set_sensor(body, sensor)
+static JSValue js_set_sensor(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+  ARGS(2, "physics.set_sensor(body, sensor)");
+  uint32_t id;
+  if (body_id(ctx, argv[0], &id)) return JS_EXCEPTION;
+  physics_set_sensor(id, JS_ToBool(ctx, argv[1]) > 0);
+  return JS_UNDEFINED;
+}
+
+// physics.character_contacts(character) -> [body, ...] touched in the last step, sensors included
+static JSValue js_character_contacts(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+  ARGS(1, "physics.character_contacts(character)");
+  uint32_t id;
+  if (body_id(ctx, argv[0], &id)) return JS_EXCEPTION;
+  uint32_t bodies[64];
+  const int count = physics_character_contacts(id, bodies, 64);
+  JSValue list = JS_NewArray(ctx);
+  for (int i = 0; i < count; i++) JS_SetPropertyUint32(ctx, list, (uint32_t)i, JS_NewUint32(ctx, bodies[i]));
+  return list;
+}
+
 // physics.add_character(feetX, feetY, feetZ, radius, height) -> character id
 static JSValue js_add_character(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
   ARGS(5, "physics.add_character(feetX, feetY, feetZ, radius, height)");
@@ -225,6 +246,8 @@ int js_init_physics_module(JSContext *ctx) {
   FN("set_velocity", js_set_velocity, 4);
   FN("add_impulse", js_add_impulse, 4);
   FN("is_active", js_is_active, 1);
+  FN("set_sensor", js_set_sensor, 2);
+  FN("character_contacts", js_character_contacts, 1);
   FN("add_character", js_add_character, 5);
   FN("remove_character", js_remove_character, 1);
   FN("character_move", js_character_move, 4);

@@ -303,6 +303,30 @@ bool physics_character_state(uint32_t character, float feet[3], bool *on_ground)
   return true;
 }
 
+int physics_character_contacts(uint32_t character, uint32_t *bodies, int max) {
+  std::lock_guard<std::mutex> guard(g_lock);
+  if (!g_world) return 0;
+  auto it = g_world->characters.find(character);
+  if (it == g_world->characters.end()) return 0;
+  int count = 0;
+  for (const auto &c : it->second.character->GetActiveContacts()) {
+    // A sensor never "collides"; it counts when the character is inside it or on it.
+    if (c.mBodyB.IsInvalid() || !(c.mHadCollision || (c.mIsSensorB && c.mDistance <= 0.0f))) continue;
+    const uint32_t id = c.mBodyB.GetIndexAndSequenceNumber();
+    bool seen = false;
+    for (int i = 0; i < count && !seen; i++) seen = bodies[i] == id;
+    if (!seen && count < max) bodies[count++] = id;
+  }
+  return count;
+}
+
+void physics_set_sensor(uint32_t body, bool sensor) {
+  std::lock_guard<std::mutex> guard(g_lock);
+  if (!g_world || body == 0) return;
+  BodyLockWrite lock(g_world->system.GetBodyLockInterfaceNoLock(), BodyID(body));
+  if (lock.Succeeded()) lock.GetBody().SetIsSensor(sensor);
+}
+
 void physics_character_teleport(uint32_t character, const float feet[3]) {
   std::lock_guard<std::mutex> guard(g_lock);
   if (!g_world) return;

@@ -42,6 +42,11 @@ void physics_remove_character(uint32_t character);
 // Wanted horizontal velocity (m/s) from the next step on; jump_speed > 0 jumps once if it stands on something.
 void physics_character_move(uint32_t character, float vx, float vz, float jump_speed);
 bool physics_character_state(uint32_t character, float feet[3], bool *on_ground);
+// The bodies the character touched in the last step, sensors included. Returns how many were
+// written to bodies (at most max).
+int physics_character_contacts(uint32_t character, uint32_t *bodies, int max);
+// A sensor body is touched but not collided with: characters and bodies pass through it.
+void physics_set_sensor(uint32_t body, bool sensor);
 void physics_character_teleport(uint32_t character, const float feet[3]);
 // Velocity of the character, and putting it somewhere with a given velocity (what a client does
 // with the state a server sends it). Its contact with the ground is worked out anew.
