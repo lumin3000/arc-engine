@@ -83,7 +83,7 @@ S.frame = function (generation, frame, sim_steps, sim_step_seconds) {
   // Fixed-step simulation (Engine_Config.sim_step_seconds): the steps that
   // have become due run before the frame's own callbacks. Without that
   // setting the host sends 0 steps.
-  for (let i = 0; i < (sim_steps | 0); i++) SimStepCallbacks.runAll(sim_step_seconds);
+  for (let i = 0, steps = sim_steps || 0; i < steps; i++) SimStepCallbacks.runAll(sim_step_seconds || 0);
 
   const logic_t1 = RealTime.realtimeSinceStartupUs();
   const logic_us = logic_t1 - frame_t0;
