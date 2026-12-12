@@ -39,9 +39,11 @@ static JSValue js_send(JSContext *ctx, JSValueConst this_val, int argc, JSValueC
   int32_t id;
   if (argc != 2 || JS_ToInt32(ctx, &id, argv[0])) return JS_ThrowTypeError(ctx, "net.send(connection, bytes)");
   size_t size = 0, offset = 0;
-  uint8_t *bytes = JS_GetArrayBuffer(ctx, &size, argv[1]);
-  if (!bytes) {
-    JS_FreeValue(ctx, JS_GetException(ctx));
+  uint8_t *bytes = NULL;
+  if (JS_IsArrayBuffer(argv[1])) {
+    bytes = JS_GetArrayBuffer(ctx, &size, argv[1]);
+    if (!bytes) return JS_EXCEPTION;
+  } else {
     size_t element;
     JSValue buffer = JS_GetTypedArrayBuffer(ctx, argv[1], &offset, &size, &element);
     if (JS_IsException(buffer)) return JS_EXCEPTION;
