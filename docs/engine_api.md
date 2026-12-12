@@ -215,3 +215,14 @@ the header used by these builds and has not received this local extension.
 - `Engine_Config.frame_service`、`command_service`：接收帧请求和标准输入命令的服务登记时用的名字，默认 `"render"` 和 `"game"`。`message.register_service(名字, 编号)` 现在接受任意名字（最多 32 个），`message.get_service(名字)` 按名字查；以前只认 start、render、loader、game 四个。
 
 例子：`testbed/server-headless`（服务器宿主跑一万步）。帧请求的消息由三个参数变成五个，自己实现帧服务的使用方要跟着改。
+
+## 网络模块 net（2026-12-11）
+
+可选模块，只依赖 core。只管连接和包，不知道包里是什么。接口在 `bedrock/net/net.h`，脚本侧是 `globalThis.net`。
+
+- 传输目前只有 TCP。每个包前面带 4 字节长度（小端），一边发出的一个包，另一边收到的就是同一个包，顺序不变。单包上限 4 MiB：发送时超了被拒绝，收到声称超长的包就断开那个连接。
+- 全部不阻塞。`net_poll`（脚本侧 `net.poll()`）把此刻能做的事都做了（接受连接、完成连接、读、写），返回发生了什么：`accept`、`connect`、`data`、`close`、`warning`。使用方自己决定多久调一次。
+- `net.listen(地址, 端口)`（端口 0 表示任选一个空闲端口，用 `net.port(监听编号)` 查）、`net.connect(地址, 端口)`、`net.send(连接, 字节)`、`net.close(编号)`。编号在一次运行内不重复使用。
+- 某个连接待发的字节超过 1 MiB 时报一次 `warning`，之后每翻倍再报一次；发空以后重新计。
+- 现在没有单独的网络线程，也没有 UDP。Windows 和浏览器上每个调用都直接返回失败。
+- 实测（`testbed/net-loopback`，本机回环）：一个监听方、两个连接方，每个连接每个方向一万个包，全部完整、原样、按顺序到达，约 5 秒。

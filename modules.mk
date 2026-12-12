@@ -45,7 +45,7 @@
 # gfx, text, imgui, input and audio by name, so their host sources
 # (ARC_HOST_LINKED below) are compiled for every consumer. For those modules the
 # selection decides the script bindings, the scripts and the defines. For the
-# other modules (sprite2d, splat, anim, noise, scene3d, physics, headless) it decides every file;
+# other modules (sprite2d, splat, anim, noise, scene3d, physics, net, headless) it decides every file;
 # without sprite2d the renderer links an empty sprite batch. A module
 # leaves ARC_HOST_LINKED when the kernel stops naming it.
 
@@ -59,7 +59,7 @@ endif
 ARC_SRC := $(ENGINE_DIR)/src
 ARC_EXT := $(ENGINE_DIR)/external
 
-ARC_ALL_MODULES := core gfx sprite2d text imgui input audio splat anim noise scene3d physics colony headless
+ARC_ALL_MODULES := core gfx sprite2d text imgui input audio splat anim noise scene3d physics net colony headless
 ARC_HOST_LINKED := gfx text imgui input audio
 
 # --- dependencies -----------------------------------------------------------
@@ -77,6 +77,7 @@ ARC_DEPS_colony   := core
 ARC_DEPS_headless := core
 ARC_DEPS_scene3d  := gfx
 ARC_DEPS_physics  := core
+ARC_DEPS_net      := core
 
 # --- host sources (src/bedrock, src/types.c) --------------------------------
 ARC_HOST_core := \
@@ -124,6 +125,8 @@ ARC_HOST_anim := \
 ARC_HOST_noise := \
     $(ARC_SRC)/bedrock/noise/noise.c
 ARC_HOST_colony :=
+ARC_HOST_net := \
+    $(ARC_SRC)/bedrock/net/net.c
 ARC_HOST_scene3d := \
     $(ARC_SRC)/bedrock/scene3d/scene3d.c
 ARC_HOST_headless := \
@@ -153,6 +156,8 @@ ARC_BIND_scene3d := \
     $(ARC_SRC)/bindings/scene3d_bindings.c
 ARC_BIND_physics := \
     $(ARC_SRC)/bindings/physics_bindings.c
+ARC_BIND_net := \
+    $(ARC_SRC)/bindings/net_bindings.c
 
 # --- C++ --------------------------------------------------------------------
 ARC_CXX_imgui := \
@@ -225,6 +230,7 @@ ARC_UPPER_colony := COLONY
 ARC_UPPER_headless := HEADLESS
 ARC_UPPER_scene3d := SCENE3D
 ARC_UPPER_physics := PHYSICS
+ARC_UPPER_net := NET
 
 # --- resolution -------------------------------------------------------------
 ARC_UNKNOWN_MODULES := $(filter-out $(ARC_ALL_MODULES),$(ARC_MODULES))

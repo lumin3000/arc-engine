@@ -86,6 +86,15 @@
       "description": "A server host (Engine_Config.server_mode) on the fixed frame clock: 10,000 fixed simulation steps of 200 loose boxes handed out through SimStepCallbacks; the renderer must never be set up and script must see no graphics binding"
     },
     {
+      "name": "net-loopback",
+      "dir": "net-loopback",
+      "modules": ["core", "net", "headless"],
+      "windowed": false,
+      "tier": "quick",
+      "budget_seconds": 20,
+      "description": "The net module over 127.0.0.1: a listener and two connections exchange 10,000 packets each way per connection (5 to 3,004 bytes, every thousandth 200,000); each must arrive whole, unchanged and in order; an oversized packet is refused; a close on either side is reported on the other"
+    },
+    {
       "name": "splat-neutral",
       "dir": "splat-neutral",
       "modules": ["core", "gfx", "splat"],

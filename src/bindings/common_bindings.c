@@ -101,6 +101,18 @@ static const Arc_Module module_physics = {
 };
 #endif
 
+#ifdef ARC_MODULE_NET
+#include "bedrock/net/net.h"
+#include "net_bindings.h"
+static void net_register(JSContext *ctx) { js_init_net_module(ctx); }
+static const Arc_Module module_net = {
+    .name = "net",
+    .init = net_init,
+    .shutdown = net_shutdown,
+    .register_bindings = net_register,
+};
+#endif
+
 static const Arc_Module *const selected_modules[] = {
     &module_core,
 #ifdef ARC_MODULE_GFX
@@ -126,6 +138,9 @@ static const Arc_Module *const selected_modules[] = {
 #endif
 #ifdef ARC_MODULE_PHYSICS
     &module_physics,
+#endif
+#ifdef ARC_MODULE_NET
+    &module_net,
 #endif
     NULL,
 };
