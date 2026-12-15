@@ -820,6 +820,8 @@ layout(binding=1) uniform fs_resolve_params {
     vec4 lookWellShade; // rgb = tint outside the bands
     vec4 lookJoint; // slab floors: x = how much a joint darkens, y = lightness range from slab to slab
     vec4 lookFleck; // rgb = light added to scattered flecks
+    vec4 lookWater; // x, z of the shore map's corner, its size in world units, sea level (world y)
+    vec4 lookWater2; // x = ramp of the water (< 0: no water)
 };
 @image_sample_type u_scene unfilterable_float
 layout(binding=0) uniform texture2D u_scene;
@@ -846,6 +848,9 @@ layout(binding=10) uniform texture2D u_env;
 // Splat_Look ramps: row r holds the steps of ramp r, dark to light; alpha 0 = no such step
 @image_sample_type u_ramps unfilterable_float
 layout(binding=14) uniform texture2D u_ramps;
+// Splat_Look shore map: r = distance to the shore in 1/32 world units, g > .5 = no water here
+@image_sample_type u_water unfilterable_float
+layout(binding=15) uniform texture2D u_water;
 #endif
 #ifdef SOFT_LAYER
 @image_sample_type u_layer unfilterable_float
@@ -1089,16 +1094,69 @@ float lookNoise(vec2 p){
     vec2 a=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);
     return mix(mix(lookHash(a),lookHash(a+vec2(1,0)),f.x),mix(lookHash(a+vec2(0,1)),lookHash(a+vec2(1,1)),f.x),f.y);
 }
+// world distance to the nearest shore, at most 8
+float lookShore(vec2 ground){
+    vec2 uv=(ground-lookWater.xy)/lookWater.z;
+    if(any(lessThan(uv,vec2(0.0))) || any(greaterThan(uv,vec2(1.0)))) return 8.0;
+    ivec2 ext=textureSize(sampler2D(u_water,u_smp),0);
+    vec2 at=uv*vec2(ext)-.5;
+    ivec2 a=ivec2(floor(at));
+    vec2 f=at-vec2(a);
+    ivec2 lo=clamp(a,ivec2(0),ext-1),hi=clamp(a+1,ivec2(0),ext-1);
+    float d=mix(mix(texelFetch(sampler2D(u_water,u_smp),lo,0).r,texelFetch(sampler2D(u_water,u_smp),ivec2(hi.x,lo.y),0).r,f.x),
+                mix(texelFetch(sampler2D(u_water,u_smp),ivec2(lo.x,hi.y),0).r,texelFetch(sampler2D(u_water,u_smp),hi,0).r,f.x),f.y);
+    return d*(255.0/32.0);
+}
+bool lookDry(vec2 ground){
+    vec2 uv=(ground-lookWater.xy)/lookWater.z;
+    if(any(lessThan(uv,vec2(0.0))) || any(greaterThan(uv,vec2(1.0)))) return false;
+    ivec2 ext=textureSize(sampler2D(u_water,u_smp),0);
+    return texelFetch(sampler2D(u_water,u_smp),clamp(ivec2(uv*vec2(ext)),ivec2(0),ext-1),0).g>.5;
+}
+// The step of the water ramp at a point of the surface (after world-kit rig/src/water.ts): deeper
+// water darker, lighter towards a shore, a bright edge under a near bank, drifting patches and
+// short ripples that keep their size on the screen. R and V are the screen's right and the
+// direction to the eye, in the world.
+int lookWaterStep(vec2 p,float unit,vec3 R,vec3 V){
+    float t=floor(scene.z*8.0)/8.0;
+    float d=lookShore(p);
+    vec2 g=vec2(lookShore(p+vec2(.25,0))-lookShore(p-vec2(.25,0)),lookShore(p+vec2(0,.25))-lookShore(p-vec2(0,.25)));
+    float farBank=dot(g,V.xz);
+    float a=lookNoise(p*.33+vec2(t*.055,0.0))*.71+lookNoise(p*.73-vec2(0.0,t*.041))*.29;
+    float depth=d+(a-.5)*.44;
+    int k=depth<.2?3:depth<1.12?2:depth<3.4?1:0;
+    if(farBank>.05&&depth<1.45)k=0;
+    if(farBank<-.07&&d<.19)k=4;
+    if(a>.66&&k==0)k=1;
+    vec2 s=vec2(dot(p,R.xz),dot(p,normalize(V.xz)));
+    vec2 cell=floor((s+vec2(.17*t,0.0))/max(vec2(.61,.136),vec2(3.5,1.0)*unit));
+    float ripple=lookHash(cell),blink=step(.52,fract(ripple*7.0+t*.36));
+    if(ripple>.979&&blink>.5)k=2;
+    if(ripple>.996)k=3;
+    return k;
+}
 float lookDepth(vec4 geometry){ return dot(geometry.ba,vec2(256.0,1.0))*(255.0/65535.0)/depth_scale.x; } // world units
 vec4 lookPixel(ivec2 fp,ivec2 p){
     vec4 native=texelFetch(sampler2D(u_native,u_smp),fp,0);
-    if(native.a<.5) return vec4(native.rgb,phase.w>.5 ? 0.0 : 1.0);
     vec4 surface=texelFetch(sampler2D(u_surface,u_smp),fp,0);
     vec4 center=texelFetch(sampler2D(u_geometry,u_smp),fp,0);
-    // No geometric surface (a splat), a class left unlit, or an emitter: its own colour.
-    if(center.b+center.a==0.0 || surface.w<SPLAT_MATERIAL_PAINTED_MIN || surface.w>SPLAT_MATERIAL_USER_D) return vec4(native.rgb,1.0);
     mat3 toWorld=transpose(mat3(camera));
+    bool open=native.a<.5, solid=!open && center.b+center.a>0.0;
     vec3 world=reconstructWorld(p,surface.z,toWorld);
+    if(lookWater2.x>=0.0 && (open || (solid && world.y<lookWater.w))){
+        // nothing stands above the sea here: the water surface, where the view meets it
+        vec3 V=toWorld[2]*sign(toWorld[2].y);
+        vec3 from=reconstructWorld(p,0.0,toWorld);
+        vec3 hit=from+V*((lookWater.w-from.y)/V.y);
+        if(!lookDry(hit.xz)){
+            int k=lookWaterStep(hit.xz,reconstruct.x,toWorld[0],V);
+            vec3 water=lookToLinear(texelFetch(sampler2D(u_ramps,u_smp),ivec2(k,int(lookWater2.x+.5)),0).rgb);
+            return vec4(lookToSrgb(water*lookTint.rgb),1.0);
+        }
+    }
+    if(open) return vec4(native.rgb,phase.w>.5 ? 0.0 : 1.0);
+    // No geometric surface (a splat), a class left unlit, or an emitter: its own colour.
+    if(!solid || surface.w<SPLAT_MATERIAL_PAINTED_MIN || surface.w>SPLAT_MATERIAL_USER_D) return vec4(native.rgb,1.0);
     vec3 nv=vec3(surface.xy,sqrt(max(0.0,1.0-dot(surface.xy,surface.xy))));
     vec3 n=normalize(toWorld*nv);
     float sunShare=splat_user_sun_share(world,castVisibility(world,n));

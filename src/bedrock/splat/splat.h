@@ -215,6 +215,11 @@ typedef struct Splat_Look {
     float joint_dark;                 // how much a joint darkens
     float slab_vary;                  // lightness range from slab to slab
     float fleck[3];                   // light added to scattered flecks
+    // Water: where nothing stands above sea_level the picture shows a water surface at that level,
+    // in the steps of ramp water_ramp (dark to light: deep, shallow, near shore, foam, bank edge).
+    // water_ramp < 0 = none. Its shore map (splat_set_look_water) covers the square of water_size
+    // world units from (water_x0, water_z0).
+    float water_ramp, sea_level, water_x0, water_z0, water_size;
 } Splat_Look;
 void splat_set_look(const Splat_Look *look);  // NULL: no look, the picture is finished as before
 // The ramps of the look: `ramps` rows of `steps` RGBA8 colours, dark to light (alpha 0 = no such
@@ -225,6 +230,11 @@ void splat_set_look_ramps(const uint8_t *rgba, int ramps, int steps);
 // in world units (0 = none); [1..3] unused, 0. Needs ramps of at most SPLAT_LOOK_STEPS - 1 steps
 // (the parameters ride in the last column of the ramp image). Copied now; render thread.
 void splat_set_look_materials(const uint8_t *params, int ramps);
+// The shore map of the look's water: width * height texels of two bytes, rows running towards +z.
+// Byte 0 is the distance to the nearest shore in 1/32 world units (255 = far or beyond); byte 1
+// above 127 marks a place with no water. Without a map the water is open everywhere. Copied now;
+// render thread.
+void splat_set_look_water(const uint8_t *rg, int width, int height);
 // A render-thread change to immutable caster geometry or its alpha mask.
 void splat_static_changed(void);
 void splat_enable_sun(const uint8_t ramp_indices[64][3]);

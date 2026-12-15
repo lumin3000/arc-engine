@@ -718,6 +718,8 @@ static int look_ramps, look_steps;
 static uint8_t look_ramp_px[SPLAT_LOOK_RAMPS * SPLAT_LOOK_STEPS * 4];
 static sg_image look_ramp_image;
 static sg_view look_ramp_texture;
+static sg_image look_water_image;
+static sg_view look_water_texture;
 void splat_set_look(const Splat_Look *settings) {
     if (settings && (!post_enabled || !live_sun)) SPLAT_FATAL("[splat] a look needs splat_configure_post and splat_enable_sun\n");
     look_on = settings != NULL;
@@ -730,6 +732,18 @@ void splat_set_look_ramps(const uint8_t *rgba, int ramps, int steps) {
     for (int r = 0; r < ramps; r++) memcpy(look_ramp_px + r * SPLAT_LOOK_STEPS * 4, rgba + r * steps * 4, (size_t)steps * 4);
     look_ramps = ramps; look_steps = steps;
     look_ramps_dirty = true;
+}
+void splat_set_look_water(const uint8_t *rg, int width, int height) {
+    if (!rg || width < 1 || height < 1 || width > 4096 || height > 4096) SPLAT_FATAL("[splat] look water: a map of 1..4096 texels a side expected\n");
+    if (!post_enabled) SPLAT_FATAL("[splat] look water needs splat_configure_post\n");
+    if (look_water_image.id) { sg_destroy_view(look_water_texture); sg_destroy_image(look_water_image); }
+    look_water_image = sg_make_image(&(sg_image_desc){
+        .width = width, .height = height, .pixel_format = SG_PIXELFORMAT_RG8,
+        .data.mip_levels[0] = {.ptr = rg, .size = (size_t)width * height * 2},
+        .label = "splat-look-water",
+    });
+    look_water_texture = sg_make_view(&(sg_view_desc){.texture = {.image = look_water_image}});
+    if (sg_query_image_state(look_water_image) != SG_RESOURCESTATE_VALID) SPLAT_FATAL("[splat] look water: upload failed\n");
 }
 void splat_set_look_materials(const uint8_t *params, int ramps) {
     if (!params || ramps != look_ramps || look_steps >= SPLAT_LOOK_STEPS)
@@ -1225,6 +1239,7 @@ void splat_init(void) {
     });
     look_ramp_texture = sg_make_view(&(sg_view_desc){.texture = {.image = look_ramp_image}});
     look_ramps_dirty = true;
+    if (post_enabled) splat_set_look_water((const uint8_t[2]){255, 0}, 1, 1);
     const float unlit[4]={0};
     splat_set_lights(unlit, 1);
     ground_init();
@@ -2594,6 +2609,9 @@ void splat_render_offscreen(void) {
             rp.lookWellShade=(Splat_Vec4){{k->well_shade[0],k->well_shade[1],k->well_shade[2],0}};
             rp.lookJoint=(Splat_Vec4){{k->joint_dark,k->slab_vary,0,0}};
             rp.lookFleck=(Splat_Vec4){{k->fleck[0],k->fleck[1],k->fleck[2],0}};
+            if (k->water_ramp >= 0 && (k->water_ramp >= look_ramps || k->water_size <= 0)) SPLAT_FATAL("[splat] look water: ramp %g of %d, size %g\n", k->water_ramp, look_ramps, k->water_size);
+            rp.lookWater=(Splat_Vec4){{k->water_x0,k->water_z0,k->water_size,k->sea_level}};
+            rp.lookWater2=(Splat_Vec4){{k->water_ramp,0,0,0}};
         }
         rp.opts.v[1]*=post.dither;
         for (int k=1;k<=S.own_n;k++) rp.own[k].v[1]*=post.dither;
@@ -2624,6 +2642,7 @@ void splat_render_offscreen(void) {
             [VIEW_u_dynamic_shadow] = rp.shadowGrid.v[3] > 0 ? dynamic_shadow.surface_tex : S.native.surface_tex,
 #ifdef VIEW_u_ramps
             [VIEW_u_ramps] = post_enabled ? look_ramp_texture : (sg_view){0},
+            [VIEW_u_water] = post_enabled ? look_water_texture : (sg_view){0},
 #endif
 #ifdef VIEW_u_env // absent when splat_user.glsl does not sample the environment field
             [VIEW_u_env] = live_sun ? env_texture : S.native.normal_tex,
