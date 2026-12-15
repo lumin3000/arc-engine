@@ -797,6 +797,21 @@ layout(binding=1) uniform fs_resolve_params {
     vec4 own[16]; // own palette k (1..15): x = size, y = dither
     vec4 finish;  // x = quantise steps a channel (0 = off), y = its dither, z = 1: continuous ramp light, w = surface noise
     vec4 grain;   // x = coarse noise period in art pixels, y = 1: bypass 64-colour world palette; z, w = Splat_Post.user, for splat_user.glsl
+    // Splat_Look (splat.h), a second finish of the lighting pass chosen by look.x; every value is the consumer's data.
+    vec4 look;      // x = 1: on, y = ramps in u_ramps, z = steps a ramp, w = contact shading strength
+    vec4 lookLight; // irradiance: x = constant, y = by upward normal, z = direct sun; w = gain of the local lights
+    vec4 lookBandA; // irradiance steps 0..3, ascending
+    vec4 lookBandB; // x = step 4, y = lowest step a surface takes; local light = lamps * (z + w * albedo)
+    vec4 lookInk;   // x = silhouette depth step (world), y = its floor in art pixels, z = crease cosine
+    vec4 lookInk2;  // colour factors: x, y = silhouette near and far; z, w = crease near and far
+    vec4 lookInk3;  // x, y = world units an art pixel where near turns to far; z, w = lightness and chroma weight of the ramp search
+    vec4 lookShade; // rgb = balance of surfaces out of the sun
+    vec4 lookLit;   // rgb = balance of surfaces in the sun
+    vec4 lookTint;  // rgb = tint of the whole picture
+    vec4 lookHaze;  // rgb = colour of the distance haze, a = its amount
+    vec4 lookHaze2; // x, y = where it starts and how far it runs, in view heights behind the target; z = its steps
+    vec4 lookLow;   // rgb = colour of the haze below a level, a = its largest amount
+    vec4 lookLow2;  // x = the level (world y), y = steps a world unit below it, z = amount a step
 };
 @image_sample_type u_scene unfilterable_float
 layout(binding=0) uniform texture2D u_scene;
@@ -820,6 +835,9 @@ layout(binding=9) uniform texture2D u_shadow;
 @image_sample_type u_dynamic_shadow unfilterable_float
 layout(binding=13) uniform texture2D u_dynamic_shadow;
 layout(binding=10) uniform texture2D u_env;
+// Splat_Look ramps: row r holds the steps of ramp r, dark to light; alpha 0 = no such step
+@image_sample_type u_ramps unfilterable_float
+layout(binding=14) uniform texture2D u_ramps;
 #endif
 #ifdef SOFT_LAYER
 @image_sample_type u_layer unfilterable_float
@@ -929,14 +947,8 @@ struct SplatLitPixel {
     float lampLevel; // its largest channel
 };
 @include_block splat_user_resolve
-vec3 daylightColor(vec3 base,int ownPalette,ivec2 pixel,vec4 surface){
-    SplatLitPixel lit;
-    lit.material=surface.w;
-    if(surface.w==SPLAT_MATERIAL_USER_C || surface.w==SPLAT_MATERIAL_USER_D) surface.w=SPLAT_MATERIAL_PLAIN;
-    if(surface.w<SPLAT_MATERIAL_PAINTED_MIN || surface.w>SPLAT_MATERIAL_USER_D) return base;
-    mat3 toWorld=transpose(mat3(camera));
-    vec3 world=reconstructWorld(pixel, surface.z, toWorld);
-    vec3 n=normalize(toWorld*vec3(surface.xy,sqrt(max(0.0,1.0-dot(surface.xy,surface.xy)))));
+// Share of the sun that reaches a surface past the cast shadows (1 without a shadow map).
+float castVisibility(vec3 world,vec3 n){
     float shadow=1.0;
     if(shadowGrid.w>0.0){ // texel size is zero when this frame has no shadow map
         vec3 l=(lightCamera*vec4(world,1)).xyz;
@@ -956,6 +968,17 @@ vec3 daylightColor(vec3 base,int ownPalette,ivec2 pixel,vec4 surface){
             }
         }
     }
+    return shadow;
+}
+vec3 daylightColor(vec3 base,int ownPalette,ivec2 pixel,vec4 surface){
+    SplatLitPixel lit;
+    lit.material=surface.w;
+    if(surface.w==SPLAT_MATERIAL_USER_C || surface.w==SPLAT_MATERIAL_USER_D) surface.w=SPLAT_MATERIAL_PLAIN;
+    if(surface.w<SPLAT_MATERIAL_PAINTED_MIN || surface.w>SPLAT_MATERIAL_USER_D) return base;
+    mat3 toWorld=transpose(mat3(camera));
+    vec3 world=reconstructWorld(pixel, surface.z, toWorld);
+    vec3 n=normalize(toWorld*vec3(surface.xy,sqrt(max(0.0,1.0-dot(surface.xy,surface.xy)))));
+    float shadow=castVisibility(world,n);
     float sunShare=splat_user_sun_share(world,shadow);
     vec3 lamps=fragmentLamps(world,n);
     float lampLevel=max(lamps.r,max(lamps.g,lamps.b));
@@ -1019,9 +1042,119 @@ float bayer(int i) {
     int t[16] = int[16](0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5);
     return float(t[i]);
 }
+#ifdef ART_POST
+// The look (Splat_Look): the art grid's own picture lit in a few irradiance steps, inked where it
+// stands before a depth step or folds, held to the ramp of its material, then tinted, lit by the
+// local lights and hazed. It reads the art grid only; the 2x samples and the translucent layer
+// take no part in it.
+vec3 lookToLinear(vec3 c){ return mix(c/12.92,pow((c+.055)/1.055,vec3(2.4)),step(.04045,c)); }
+vec3 lookToSrgb(vec3 c){ c=max(c,vec3(0.0)); return mix(12.92*c,1.055*pow(c,vec3(1.0/2.4))-.055,step(.0031308,c)); }
+vec3 lookLab(vec3 c){ // linear RGB to OKLab
+    vec3 lms=pow(max(vec3(.4122214708*c.r+.5363325363*c.g+.0514459929*c.b,
+                          .2119034982*c.r+.6806995451*c.g+.1073969566*c.b,
+                          .0883024619*c.r+.2817188376*c.g+.6299787005*c.b),vec3(0.0)),vec3(1.0/3.0));
+    return vec3(.2104542553*lms.x+.7936177850*lms.y-.0040720468*lms.z,
+                1.9779984951*lms.x-2.4285922050*lms.y+.4505937099*lms.z,
+                .0259040371*lms.x+.7827717662*lms.y-.8086757660*lms.z);
+}
+// the step of ramp `ramp` nearest a linear colour
+vec3 lookRampStep(int ramp,vec3 lin){
+    vec3 at=lookLab(lin),best=lin;
+    float nearest=1e9;
+    for(int k=0;k<8;k++){
+        if(float(k)>=look.z) break;
+        vec4 entry=texelFetch(sampler2D(u_ramps,u_smp),ivec2(k,ramp),0);
+        if(entry.a<.5) continue;
+        vec3 colour=lookToLinear(entry.rgb);
+        vec3 d=at-lookLab(colour);
+        float score=lookInk3.z*d.x*d.x+lookInk3.w*(d.y*d.y+d.z*d.z);
+        if(score<nearest){ nearest=score; best=colour; }
+    }
+    return best;
+}
+float lookDepth(vec4 geometry){ return dot(geometry.ba,vec2(256.0,1.0))*(255.0/65535.0)/depth_scale.x; } // world units
+vec4 lookPixel(ivec2 fp,ivec2 p){
+    vec4 native=texelFetch(sampler2D(u_native,u_smp),fp,0);
+    if(native.a<.5) return vec4(native.rgb,phase.w>.5 ? 0.0 : 1.0);
+    vec4 surface=texelFetch(sampler2D(u_surface,u_smp),fp,0);
+    vec4 center=texelFetch(sampler2D(u_geometry,u_smp),fp,0);
+    // No geometric surface (a splat), a class left unlit, or an emitter: its own colour.
+    if(center.b+center.a==0.0 || surface.w<SPLAT_MATERIAL_PAINTED_MIN || surface.w>SPLAT_MATERIAL_USER_D) return vec4(native.rgb,1.0);
+    mat3 toWorld=transpose(mat3(camera));
+    vec3 world=reconstructWorld(p,surface.z,toWorld);
+    vec3 nv=vec3(surface.xy,sqrt(max(0.0,1.0-dot(surface.xy,surface.xy))));
+    vec3 n=normalize(toWorld*nv);
+    float sunShare=splat_user_sun_share(world,castVisibility(world,n));
+    float direct=sunVector.w*sunShare*max(dot(n,sunVector.xyz),0.0);
+    float irradiance=lookLight.x+lookLight.y*max(n.y,0.0)+lookLight.z*direct;
+    float level=lookBandA.x;
+    if(irradiance>.5*(lookBandA.x+lookBandA.y)) level=lookBandA.y;
+    if(irradiance>.5*(lookBandA.y+lookBandA.z)) level=lookBandA.z;
+    if(irradiance>.5*(lookBandA.z+lookBandA.w)) level=lookBandA.w;
+    if(irradiance>.5*(lookBandA.w+lookBandB.x)) level=lookBandB.x;
+    level=max(level,lookBandB.y);
+    vec3 albedo=lookToLinear(native.rgb);
+    vec3 lin=albedo*level*mix(lookShade.rgb,lookLit.rgb,clamp(direct,0.0,1.0));
+
+    float unit=reconstruct.x; // world units an art pixel
+    float z=lookDepth(center);
+    float edge=max(lookInk.x,lookInk.y*unit);
+    float reach=clamp(.52/unit,1.0,6.0);
+    int kind=0;
+    float contact=0.0;
+    for(int i=0;i<4;i++){
+        // left, up, down, right on the screen; storage rows run the other way where the origin is top-left
+        vec2 delta=i==0?vec2(-1,0):i==1?vec2(0,1):i==2?vec2(0,-1):vec2(1,0);
+        vec2 stored=vec2(delta.x,opts.z>.5?-delta.y:delta.y);
+        ivec2 q=clamp(fp+ivec2(stored),ivec2(0),ivec2(size.xy)-1);
+        vec4 other=texelFetch(sampler2D(u_geometry,u_smp),q,0);
+        if(other.b+other.a==0.0){
+            // open background behind this pixel is a silhouette; a splat is left to its own contour
+            if(texelFetch(sampler2D(u_native,u_smp),q,0).a<.5) kind=2;
+        } else {
+            float dz=lookDepth(other)-z;
+            if(dz>edge) kind=2;
+            else if(kind==0 && i<2 && abs(dz)<edge){
+                vec2 xy=other.rg*2.0-1.0;
+                if(dot(nv,vec3(xy,sqrt(max(0.0,1.0-dot(xy,xy)))))<lookInk.z) kind=1;
+            }
+        }
+        if(look.w>0.0){
+            ivec2 f=clamp(fp+ivec2(stored*reach),ivec2(0),ivec2(size.xy)-1);
+            vec4 reached=texelFetch(sampler2D(u_geometry,u_smp),f,0);
+            if(reached.b+reached.a>0.0){
+                vec3 ray=vec3(delta*reach*unit,z-lookDepth(reached));
+                contact+=max(0.0,dot(nv,normalize(ray))-.28)*(1.0-smoothstep(.6,3.9,length(ray)));
+            }
+        }
+    }
+    lin*=1.0-min(.49,contact*look.w);
+    float coarse=smoothstep(lookInk3.x,lookInk3.y,unit);
+    if(kind==2) lin*=mix(lookInk2.x,lookInk2.y,coarse);
+    else if(kind==1) lin*=mix(lookInk2.z,lookInk2.w,coarse);
+
+    if(surface.w>=SPLAT_MATERIAL_RAMP_FIRST && surface.w<SPLAT_MATERIAL_RAMP_FIRST+look.y)
+        lin=lookRampStep(int(floor(surface.w))-2,lin);
+
+    lin*=lookTint.rgb;
+    lin+=fragmentLamps(world,n)*lookLight.w*(lookBandB.z+lookBandB.w*albedo);
+    ivec2 dp=p+ivec2(phase.xy);
+    float threshold=(bayer((dp.x&3)+((dp.y&3)<<2))+.5)/16.0;
+    float below=max(0.0,lookLow2.x-world.y);
+    lin=mix(lin,lookToLinear(lookLow.rgb),clamp(floor(lookLow2.y*below+threshold)*lookLow2.z,0.0,lookLow.a));
+    float height=size.y*unit;
+    float behind=clamp((surface.z*reconstruct.z-lookHaze2.x*height)/max(lookHaze2.y*height,1e-4),0.0,1.0);
+    float steps=max(lookHaze2.z,1.0);
+    lin=mix(lin,lookToLinear(lookHaze.rgb),lookHaze.a*floor(behind*steps+threshold)/steps);
+    return vec4(lookToSrgb(lin),1.0);
+}
+#endif
 void main() {
     ivec2 fp = ivec2(gl_FragCoord.xy);
     ivec2 p = ivec2(fp.x, opts.z > 0.5 ? int(size.y) - 1 - fp.y : fp.y);
+#ifdef ART_POST
+    if (look.x > 0.5 && reconstruct.w > 0.5) { frag_color = lookPixel(fp, p); return; }
+#endif
     bool bypassPalette = false;
 #ifdef ART_POST
     bypassPalette = grain.y > 0.5;

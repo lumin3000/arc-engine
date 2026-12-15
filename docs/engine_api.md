@@ -129,6 +129,19 @@ the header used by these builds and has not received this local extension.
 - `artmesh_picture_draw(view, cam, dep, zr)`：清成透明后画一遍，在任何渲染通道之外调用。
 - `artmesh_picture_destroy`。
 
+## splat 的 look：用数据描述的第二种成像（2026-12-14）
+
+`splat_set_look(const Splat_Look *)` 给光照合成换一种收尾方式，`NULL` 回到原来的。需要先 `splat_configure_post` 和 `splat_enable_sun`。和 `Splat_Post` 不同，它每帧都可以重设（渲染线程），使用方可以边看边调。
+
+设了 look 之后，美术格的画面按下面的顺序成像，只读美术格那一遍，2 倍采样格和半透明层不参与：
+
+1. 受光量 = 常量 + 朝上分量 + 直射（经 `splat_user_sun_share`），就近取 `band[5]` 里的一档，再乘表面颜色和冷暖平衡。
+2. 描边：比后面的像素近出 `ink_depth` 以上的是外轮廓，和左、上邻居的法线夹角余弦低于 `ink_normal` 的是折线，各乘一个系数；`contact` 大于 0 时加接触压暗。
+3. 材质类别是 `SPLAT_MATERIAL_RAMP_FIRST + r` 的表面，取色带表第 r 行里最近的一阶（OKLab）。色带表由 `splat_set_look_ramps(rgba, ramps, steps)` 给，最多 64 行、每行最多 8 阶。其他类别保留第 1、2 步的结果。
+4. 之后再乘整体色调、加局部灯光、加低处雾和远处雾（有序抖动分档）。
+
+`Splat_Look` 的每个字段见 `src/bedrock/splat/splat.h`。不设 look 时，原来的成像逐像素不变。这条路径目前只在 macOS Metal 上看过图；HLSL 和 GLSL ES 能编译，没有实机验证。
+
 ## 测试项目 splat-neutral（2026-12-11）
 
 `testbed/splat-neutral` 只选 core、gfx、splat 三块，用引擎自带的空 `splat_user.glsl`，场景全部在 `src/main.c` 里生成：一个 splat 球、一个 splat 方块、一个网格方盒、一块表面地面，一个太阳加一盏局部灯。`make test` 截图与 `expected/macos/scene.png` 比对，换一个太阳方位必须比对失败，并检查引擎源码和本次构建的着色器、脚本包、可执行文件里没有使用方的词。它也是"不带网格绑定能否链接"的检查：PNG 写出的实现现在只在 `bedrock/gfx/render.c` 里有一份。

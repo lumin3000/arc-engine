@@ -172,6 +172,40 @@ typedef struct {
 } Splat_Post;
 void splat_configure_post(Splat_Post settings);
 bool splat_post_enabled(void);
+// A look: a second finish of the lighting pass, described by data alone. With one set, the art
+// grid is lit in a few irradiance steps, inked on silhouettes and creases, held to the ramp of each
+// material, then tinted, lit by the local lights and hazed; the 2x samples and the translucent
+// layer take no part. Needs splat_configure_post and splat_enable_sun. Every value may change
+// from one frame to the next (render thread); colours are sRGB, 0..1.
+#define SPLAT_LOOK_RAMPS 64
+#define SPLAT_LOOK_STEPS 8
+typedef struct Splat_Look {
+    float ambient, sky, sun;          // irradiance: constant, by upward normal, direct sun
+    float lamp;                       // gain of the local lights, added after the ramp
+    float band[5];                    // irradiance steps, ascending: a surface takes the nearest
+    float band_floor;                 // the lowest step a surface takes
+    float lamp_base, lamp_albedo;     // local light = lamps * (base + albedo share * surface colour)
+    float ink_depth;                  // silhouette: world depth step to the pixel behind
+    float ink_depth_pixels;           // its floor, in art pixels of world size
+    float ink_normal;                 // crease: cosine below which the left or upper neighbour folds away
+    float contact;                    // contact shading strength, 0 = off
+    float outline_near, outline_far;  // colour factor of a silhouette pixel, close up and far out
+    float inner_near, inner_far;      // the same of a crease pixel
+    float ink_fade_lo, ink_fade_hi;   // world units an art pixel between which near turns to far
+    float ramp_lightness, ramp_chroma; // weights of the nearest-step search (OKLab)
+    float shade[3], lit[3];           // colour balance out of the sun and in it
+    float tint[3];                    // tint of the whole picture
+    float haze[3], haze_amount;       // distance haze, and its amount at full distance
+    float haze_near, haze_far;        // where it starts and how far it runs, in view heights behind the target
+    float haze_steps;                 // its ordered-dither steps
+    float low[3], low_amount;         // haze below a level, and its largest amount
+    float low_level, low_slope, low_step; // the level (world y), steps a world unit below it, amount a step
+} Splat_Look;
+void splat_set_look(const Splat_Look *look);  // NULL: no look, the picture is finished as before
+// The ramps of the look: `ramps` rows of `steps` RGBA8 colours, dark to light (alpha 0 = no such
+// step). A surface of material class SPLAT_MATERIAL_RAMP_FIRST + r (splat.glsl) is held to row r;
+// other classes keep their lit colour. Copied now; render thread.
+void splat_set_look_ramps(const uint8_t *rgba, int ramps, int steps);
 // A render-thread change to immutable caster geometry or its alpha mask.
 void splat_static_changed(void);
 void splat_enable_sun(const uint8_t ramp_indices[64][3]);

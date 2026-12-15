@@ -712,6 +712,26 @@ static BloomLevel bloom_levels[2];
 static sg_pipeline bloom_pipeline;
 static sg_sampler bloom_sampler;
 
+static Splat_Look look;
+static bool look_on, look_ramps_dirty;
+static int look_ramps, look_steps;
+static uint8_t look_ramp_px[SPLAT_LOOK_RAMPS * SPLAT_LOOK_STEPS * 4];
+static sg_image look_ramp_image;
+static sg_view look_ramp_texture;
+void splat_set_look(const Splat_Look *settings) {
+    if (settings && (!post_enabled || !live_sun)) SPLAT_FATAL("[splat] a look needs splat_configure_post and splat_enable_sun\n");
+    look_on = settings != NULL;
+    if (settings) look = *settings;
+}
+void splat_set_look_ramps(const uint8_t *rgba, int ramps, int steps) {
+    if (!rgba || ramps < 1 || ramps > SPLAT_LOOK_RAMPS || steps < 1 || steps > SPLAT_LOOK_STEPS)
+        SPLAT_FATAL("[splat] look ramps: 1..%d rows of 1..%d steps expected\n", SPLAT_LOOK_RAMPS, SPLAT_LOOK_STEPS);
+    memset(look_ramp_px, 0, sizeof look_ramp_px);
+    for (int r = 0; r < ramps; r++) memcpy(look_ramp_px + r * SPLAT_LOOK_STEPS * 4, rgba + r * steps * 4, (size_t)steps * 4);
+    look_ramps = ramps; look_steps = steps;
+    look_ramps_dirty = true;
+}
+
 void splat_configure_post(Splat_Post settings) {
     if (S.ready) SPLAT_FATAL("[splat] configure post before initialization\n");
     post_enabled = true;
@@ -1190,6 +1210,15 @@ void splat_init(void) {
     });
     S.own_tex = sg_make_view(&(sg_view_desc){.texture = {.image = S.own_img}});
     S.own_dirty = true;
+    look_ramp_image = sg_make_image(&(sg_image_desc){
+        .usage = {.dynamic_update = true},
+        .width = SPLAT_LOOK_STEPS,
+        .height = SPLAT_LOOK_RAMPS,
+        .pixel_format = SG_PIXELFORMAT_RGBA8,
+        .label = "splat-look-ramps",
+    });
+    look_ramp_texture = sg_make_view(&(sg_view_desc){.texture = {.image = look_ramp_image}});
+    look_ramps_dirty = true;
     const float unlit[4]={0};
     splat_set_lights(unlit, 1);
     ground_init();
@@ -2496,6 +2525,10 @@ void splat_render_offscreen(void) {
         sg_update_image(S.own_img, &(sg_image_data){.mip_levels[0] = {.ptr = S.own_px, .size = sizeof(S.own_px)}});
         S.own_dirty = false;
     }
+    if (look_ramps_dirty) {
+        sg_update_image(look_ramp_image, &(sg_image_data){.mip_levels[0] = {.ptr = look_ramp_px, .size = sizeof look_ramp_px}});
+        look_ramps_dirty = false;
+    }
     blended_prepare(&S.samples);
     if (!live_sun) prepare_detail_regions();
     if (live_sun && env_dirty && env_field && env_image.id) {
@@ -2525,6 +2558,24 @@ void splat_render_offscreen(void) {
         }
         rp.grain=(Splat_Vec4){{S.view.plain_finish ? 0.0f : post.noise_pixels,S.view.bypass_palette ? 1.0f : 0.0f,post.user[0],post.user[1]}};
         rp.depth_scale.v[0]=1.0f/(2.0f*S.view.radius);
+        if (look_on) {
+            if (!look_ramps) SPLAT_FATAL("[splat] a look is set without its ramps (splat_set_look_ramps)\n");
+            const Splat_Look *k=&look;
+            rp.look=(Splat_Vec4){{1,(float)look_ramps,(float)look_steps,k->contact}};
+            rp.lookLight=(Splat_Vec4){{k->ambient,k->sky,k->sun,k->lamp}};
+            rp.lookBandA=(Splat_Vec4){{k->band[0],k->band[1],k->band[2],k->band[3]}};
+            rp.lookBandB=(Splat_Vec4){{k->band[4],k->band_floor,k->lamp_base,k->lamp_albedo}};
+            rp.lookInk=(Splat_Vec4){{k->ink_depth,k->ink_depth_pixels,k->ink_normal,0}};
+            rp.lookInk2=(Splat_Vec4){{k->outline_near,k->outline_far,k->inner_near,k->inner_far}};
+            rp.lookInk3=(Splat_Vec4){{k->ink_fade_lo,k->ink_fade_hi,k->ramp_lightness,k->ramp_chroma}};
+            rp.lookShade=(Splat_Vec4){{k->shade[0],k->shade[1],k->shade[2],0}};
+            rp.lookLit=(Splat_Vec4){{k->lit[0],k->lit[1],k->lit[2],0}};
+            rp.lookTint=(Splat_Vec4){{k->tint[0],k->tint[1],k->tint[2],0}};
+            rp.lookHaze=(Splat_Vec4){{k->haze[0],k->haze[1],k->haze[2],k->haze_amount}};
+            rp.lookHaze2=(Splat_Vec4){{k->haze_near,k->haze_far,k->haze_steps,0}};
+            rp.lookLow=(Splat_Vec4){{k->low[0],k->low[1],k->low[2],k->low_amount}};
+            rp.lookLow2=(Splat_Vec4){{k->low_level,k->low_slope,k->low_step,0}};
+        }
         rp.opts.v[1]*=post.dither;
         for (int k=1;k<=S.own_n;k++) rp.own[k].v[1]*=post.dither;
         if (post.bloom>0) {
@@ -2552,6 +2603,9 @@ void splat_render_offscreen(void) {
             [VIEW_u_lamps] = post_enabled ? S.lamp_tex : (sg_view){0},
             [VIEW_u_shadow] = rp.shadowGrid.v[3] > 0 ? static_shadow.surface_tex : S.native.surface_tex,
             [VIEW_u_dynamic_shadow] = rp.shadowGrid.v[3] > 0 ? dynamic_shadow.surface_tex : S.native.surface_tex,
+#ifdef VIEW_u_ramps
+            [VIEW_u_ramps] = post_enabled ? look_ramp_texture : (sg_view){0},
+#endif
 #ifdef VIEW_u_env // absent when splat_user.glsl does not sample the environment field
             [VIEW_u_env] = live_sun ? env_texture : S.native.normal_tex,
 #endif
