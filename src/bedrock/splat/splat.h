@@ -200,12 +200,31 @@ typedef struct Splat_Look {
     float haze_steps;                 // its ordered-dither steps
     float low[3], low_amount;         // haze below a level, and its largest amount
     float low_level, low_slope, low_step; // the level (world y), steps a world unit below it, amount a step
+    float light_dir[3];               // direction towards the direct light; all zero = the sun of the day
+    float skew[3];                    // irradiance added by where the normal points (its dot with this)
+    // Light wells: bands of direct light across the world, every well_period units of
+    // dot(position, well_dir) + well_offset. well_period 0 = none, the direct light is whole.
+    float well_dir[3], well_offset, well_period;
+    float well_shaft_lo, well_shaft_hi; // distance from a band's middle between which its direct light fades out
+    float well_lit_base, well_lit_gain; // direct light = base + gain * band
+    float well_beam_lo, well_beam_hi;   // the same distances for the tint, applied after the ramp
+    float well_slit_at, well_slit_lo, well_slit_hi; // a narrow second band beside each: its distance, and its fade
+    float well_slit_gain, well_slit_side; // its strength, and how far along the period it lies
+    float well_shade[3];              // tint outside the bands (inside is untinted)
+    // Joints of a slab floor, for materials whose parameters name a slab size (splat_set_look_materials).
+    float joint_dark;                 // how much a joint darkens
+    float slab_vary;                  // lightness range from slab to slab
+    float fleck[3];                   // light added to scattered flecks
 } Splat_Look;
 void splat_set_look(const Splat_Look *look);  // NULL: no look, the picture is finished as before
 // The ramps of the look: `ramps` rows of `steps` RGBA8 colours, dark to light (alpha 0 = no such
 // step). A surface of material class SPLAT_MATERIAL_RAMP_FIRST + r (splat.glsl) is held to row r;
 // other classes keep their lit colour. Copied now; render thread.
 void splat_set_look_ramps(const uint8_t *rgba, int ramps, int steps);
+// Parameters of the materials of the look, four bytes a ramp row: [0] slab size of its floor joints
+// in world units (0 = none); [1..3] unused, 0. Needs ramps of at most SPLAT_LOOK_STEPS - 1 steps
+// (the parameters ride in the last column of the ramp image). Copied now; render thread.
+void splat_set_look_materials(const uint8_t *params, int ramps);
 // A render-thread change to immutable caster geometry or its alpha mask.
 void splat_static_changed(void);
 void splat_enable_sun(const uint8_t ramp_indices[64][3]);

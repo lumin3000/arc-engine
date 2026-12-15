@@ -812,6 +812,14 @@ layout(binding=1) uniform fs_resolve_params {
     vec4 lookHaze2; // x, y = where it starts and how far it runs, in view heights behind the target; z = its steps
     vec4 lookLow;   // rgb = colour of the haze below a level, a = its largest amount
     vec4 lookLow2;  // x = the level (world y), y = steps a world unit below it, z = amount a step
+    vec4 lookSkew;  // xyz = irradiance by where the normal points
+    vec4 lookWell;  // light wells: xyz = direction across the bands, w = offset
+    vec4 lookWell2; // x = period (0 = no wells), y, z = fade of the direct light from a band's middle, w = direct light outside
+    vec4 lookWell3; // x = direct light a band adds, y, z = fade of the tint, w = distance of the slit
+    vec4 lookWell4; // slit: x, y = fade, z = strength, w = how far along the period it lies
+    vec4 lookWellShade; // rgb = tint outside the bands
+    vec4 lookJoint; // slab floors: x = how much a joint darkens, y = lightness range from slab to slab
+    vec4 lookFleck; // rgb = light added to scattered flecks
 };
 @image_sample_type u_scene unfilterable_float
 layout(binding=0) uniform texture2D u_scene;
@@ -1072,6 +1080,15 @@ vec3 lookRampStep(int ramp,vec3 lin){
     }
     return best;
 }
+float lookHash(vec2 p){
+    vec3 t=fract(vec3(p.xyx)*vec3(.1031,.103,.0973));
+    t+=dot(t,t.yzx+33.33);
+    return fract((t.x+t.y)*t.z);
+}
+float lookNoise(vec2 p){
+    vec2 a=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);
+    return mix(mix(lookHash(a),lookHash(a+vec2(1,0)),f.x),mix(lookHash(a+vec2(0,1)),lookHash(a+vec2(1,1)),f.x),f.y);
+}
 float lookDepth(vec4 geometry){ return dot(geometry.ba,vec2(256.0,1.0))*(255.0/65535.0)/depth_scale.x; } // world units
 vec4 lookPixel(ivec2 fp,ivec2 p){
     vec4 native=texelFetch(sampler2D(u_native,u_smp),fp,0);
@@ -1085,8 +1102,16 @@ vec4 lookPixel(ivec2 fp,ivec2 p){
     vec3 nv=vec3(surface.xy,sqrt(max(0.0,1.0-dot(surface.xy,surface.xy))));
     vec3 n=normalize(toWorld*nv);
     float sunShare=splat_user_sun_share(world,castVisibility(world,n));
+    // light wells: where along the period this point lies, and how far from the middle of its band
+    bool wells=lookWell2.x>0.0;
+    float along=0.0,off=0.0;
+    if(wells){
+        along=mod(dot(world,lookWell.xyz)+lookWell.w,lookWell2.x)-.5*lookWell2.x;
+        off=abs(along);
+        sunShare*=lookWell2.w+lookWell3.x*(1.0-smoothstep(lookWell2.y,lookWell2.z,off));
+    }
     float direct=sunVector.w*sunShare*max(dot(n,sunVector.xyz),0.0);
-    float irradiance=lookLight.x+lookLight.y*max(n.y,0.0)+lookLight.z*direct;
+    float irradiance=lookLight.x+lookLight.y*max(n.y,0.0)+dot(n,lookSkew.xyz)+lookLight.z*direct;
     float level=lookBandA.x;
     if(irradiance>.5*(lookBandA.x+lookBandA.y)) level=lookBandA.y;
     if(irradiance>.5*(lookBandA.y+lookBandA.z)) level=lookBandA.z;
@@ -1133,10 +1158,32 @@ vec4 lookPixel(ivec2 fp,ivec2 p){
     if(kind==2) lin*=mix(lookInk2.x,lookInk2.y,coarse);
     else if(kind==1) lin*=mix(lookInk2.z,lookInk2.w,coarse);
 
-    if(surface.w>=SPLAT_MATERIAL_RAMP_FIRST && surface.w<SPLAT_MATERIAL_RAMP_FIRST+look.y)
-        lin=lookRampStep(int(floor(surface.w))-2,lin);
+    float slab=0.0;
+    if(surface.w>=SPLAT_MATERIAL_RAMP_FIRST && surface.w<SPLAT_MATERIAL_RAMP_FIRST+look.y){
+        int ramp=int(floor(surface.w))-2;
+        lin=lookRampStep(ramp,lin);
+        if(look.z<7.5) slab=floor(texelFetch(sampler2D(u_ramps,u_smp),ivec2(7,ramp),0).r*255.0+.5);
+    }
 
-    lin*=lookTint.rgb;
+    vec3 tint=lookTint.rgb;
+    if(wells){
+        float beam=1.0-smoothstep(lookWell3.y,lookWell3.z,off);
+        float slit=(1.0-smoothstep(lookWell4.x,lookWell4.y,abs(off-lookWell3.w)))*step(lookWell4.w,along);
+        tint*=mix(lookWellShade.rgb,vec3(1.0),clamp(beam+lookWell4.z*slit,0.0,1.0));
+    }
+    lin*=tint;
+    if(slab>0.0){
+        // joints between slabs, one art pixel wide whatever the zoom, and flecks on the slabs
+        vec2 ground=world.xz;
+        vec2 seam=abs(fract(ground/slab+.5)-.5)*slab;
+        vec3 R=toWorld[0],U=toWorld[1],V=toWorld[2];
+        vec2 stride=unit*(abs(R.xz)+abs(U.xz-U.y*V.xz/V.y));
+        float joint=1.0-step(.36,min(seam.x/stride.x,seam.y/stride.y));
+        float wide=smoothstep(3.4,10.0,1.0/unit);
+        float fleck=lookNoise(floor(ground*3.1)*.29);
+        lin*=1.0-.5*lookJoint.y+lookJoint.y*lookHash(floor(ground/slab))-lookJoint.x*joint*wide*step(.23,fleck);
+        lin+=lookFleck.rgb*step(.82,fleck)*wide;
+    }
     lin+=fragmentLamps(world,n)*lookLight.w*(lookBandB.z+lookBandB.w*albedo);
     ivec2 dp=p+ivec2(phase.xy);
     float threshold=(bayer((dp.x&3)+((dp.y&3)<<2))+.5)/16.0;

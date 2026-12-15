@@ -731,6 +731,12 @@ void splat_set_look_ramps(const uint8_t *rgba, int ramps, int steps) {
     look_ramps = ramps; look_steps = steps;
     look_ramps_dirty = true;
 }
+void splat_set_look_materials(const uint8_t *params, int ramps) {
+    if (!params || ramps != look_ramps || look_steps >= SPLAT_LOOK_STEPS)
+        SPLAT_FATAL("[splat] look materials: one row for each of the %d ramps, of at most %d steps\n", look_ramps, SPLAT_LOOK_STEPS - 1);
+    for (int r = 0; r < ramps; r++) memcpy(look_ramp_px + (r * SPLAT_LOOK_STEPS + SPLAT_LOOK_STEPS - 1) * 4, params + r * 4, 4);
+    look_ramps_dirty = true;
+}
 
 void splat_configure_post(Splat_Post settings) {
     if (S.ready) SPLAT_FATAL("[splat] configure post before initialization\n");
@@ -2456,9 +2462,14 @@ static void render_sun(fs_resolve_params_t *p){
     const Splat_View *eye=&S.view;
     const float angle=6.283185307f*(eye->sky_phase-.25f);
     const float elevation=sinf(angle);
-    const float x=-cosf(angle),y=fmaxf(.13f,elevation),z=-.40f;
+    float x=-cosf(angle),y=fmaxf(.13f,elevation),z=-.40f,strength=fminf(1,fmaxf(0,(elevation+.14f)*3));
+    // a look with its own light: the direction is fixed and the light is whole whatever the hour
+    if (look_on && (look.light_dir[0]!=0 || look.light_dir[1]!=0 || look.light_dir[2]!=0)) {
+        if (look.light_dir[1] < .05f) SPLAT_FATAL("[splat] the light of a look must come from above (y >= 0.05)\n");
+        x=look.light_dir[0]; y=look.light_dir[1]; z=look.light_dir[2]; strength=1;
+    }
     const float len=sqrtf(x*x+y*y+z*z);
-    p->sunVector=(Splat_Vec4){{x/len,y/len,z/len,fminf(1,fmaxf(0,(elevation+.14f)*3))}};
+    p->sunVector=(Splat_Vec4){{x/len,y/len,z/len,strength}};
     memcpy(p->camera.v,eye->view,sizeof p->camera.v);
     p->reconstruct=(Splat_Vec4){{2*eye->ortho_half_h/eye->art_h,eye->eye_dist,eye->radius,1}};
     if (!eye->disable_sun_shadows && p->sunVector.v[3] > .01f) {
@@ -2575,6 +2586,14 @@ void splat_render_offscreen(void) {
             rp.lookHaze2=(Splat_Vec4){{k->haze_near,k->haze_far,k->haze_steps,0}};
             rp.lookLow=(Splat_Vec4){{k->low[0],k->low[1],k->low[2],k->low_amount}};
             rp.lookLow2=(Splat_Vec4){{k->low_level,k->low_slope,k->low_step,0}};
+            rp.lookSkew=(Splat_Vec4){{k->skew[0],k->skew[1],k->skew[2],0}};
+            rp.lookWell=(Splat_Vec4){{k->well_dir[0],k->well_dir[1],k->well_dir[2],k->well_offset}};
+            rp.lookWell2=(Splat_Vec4){{k->well_period,k->well_shaft_lo,k->well_shaft_hi,k->well_lit_base}};
+            rp.lookWell3=(Splat_Vec4){{k->well_lit_gain,k->well_beam_lo,k->well_beam_hi,k->well_slit_at}};
+            rp.lookWell4=(Splat_Vec4){{k->well_slit_lo,k->well_slit_hi,k->well_slit_gain,k->well_slit_side}};
+            rp.lookWellShade=(Splat_Vec4){{k->well_shade[0],k->well_shade[1],k->well_shade[2],0}};
+            rp.lookJoint=(Splat_Vec4){{k->joint_dark,k->slab_vary,0,0}};
+            rp.lookFleck=(Splat_Vec4){{k->fleck[0],k->fleck[1],k->fleck[2],0}};
         }
         rp.opts.v[1]*=post.dither;
         for (int k=1;k<=S.own_n;k++) rp.own[k].v[1]*=post.dither;

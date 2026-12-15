@@ -140,6 +140,8 @@ the header used by these builds and has not received this local extension.
 3. 材质类别是 `SPLAT_MATERIAL_RAMP_FIRST + r` 的表面，取色带表第 r 行里最近的一阶（OKLab）。色带表由 `splat_set_look_ramps(rgba, ramps, steps)` 给，最多 64 行、每行最多 8 阶。其他类别保留第 1、2 步的结果。
 4. 之后再乘整体色调、加局部灯光、加低处雾和远处雾（有序抖动分档）。
 
+look 还可以带自己的光：`light_dir` 不全为 0 时直射光方向固定、强度不随时辰变（要求从上方来）；`skew` 按法线朝向加减受光量；`well_*` 描述井光，即沿一个方向每隔 `well_period` 一条直射光带，带外的直射光减弱、取色之后的色调偏向 `well_shade`。`splat_set_look_materials` 给每条色带四个字节的参数，第一个是地面板块的边长：非 0 的材质在取色之后画一美术像素宽的板缝、板与板的明度差和散点（`joint_dark`、`slab_vary`、`fleck`）。参数放在色带图的最后一列，所以色带最多 7 阶。
+
 `Splat_Look` 的每个字段见 `src/bedrock/splat/splat.h`。不设 look 时，原来的成像逐像素不变。这条路径目前只在 macOS Metal 上看过图；HLSL 和 GLSL ES 能编译，没有实机验证。
 
 ## 测试项目 splat-neutral（2026-12-11）
