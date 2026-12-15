@@ -234,6 +234,9 @@ typedef struct Splat_Look {
     // Light of the wells scattered in the air under scatter_ceiling (world y; 0 = none), at most
     // scatter_depth world units of it.
     float scatter[3], scatter_ceiling, scatter_depth;
+    float ink_object_step, ink_object_pixels; // silhouette between two objects: world depth step, and its floor in art pixels of world size
+    float figure_unit;                  // world units an art pixel below which a figure's silhouette takes figure colour
+    float figure[3];                    // that colour, sRGB
 } Splat_Look;
 void splat_set_look(const Splat_Look *look);  // NULL: no look, the picture is finished as before
 // The ramps of the look: `ramps` rows of `steps` RGBA8 colours, dark to light (alpha 0 = no such

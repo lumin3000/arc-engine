@@ -805,6 +805,8 @@ layout(binding=1) uniform fs_resolve_params {
     vec4 lookInk;   // x = silhouette depth step (world), y = its floor in art pixels, z = crease cosine
     vec4 lookInk2;  // colour factors: x, y = silhouette near and far; z, w = crease near and far
     vec4 lookInk3;  // x, y = world units an art pixel where near turns to far; z, w = lightness and chroma weight of the ramp search
+    vec4 lookInk4; // x, y = depth step between two objects (world, and in art pixels), z = art-pixel size below which a figure is a flat silhouette
+    vec4 lookFigure; // rgb = colour of a figure's silhouette
     vec4 lookShade; // rgb = balance of surfaces out of the sun
     vec4 lookLit;   // rgb = balance of surfaces in the sun
     vec4 lookTint;  // rgb = tint of the whole picture
@@ -1220,6 +1222,7 @@ vec4 lookInked(ivec2 fp,ivec2 p,out LookPoint at){
     vec3 lin=albedo*level*mix(lookShade.rgb,lookLit.rgb,clamp(direct,0.0,1.0));
 
     float z=lookDepth(center);
+    int id=int(round(native.a*255.0))-128;
     float edge=max(lookInk.x,lookInk.y*unit);
     float reach=clamp(.52/unit,1.0,6.0);
     int kind=0;
@@ -1229,16 +1232,22 @@ vec4 lookInked(ivec2 fp,ivec2 p,out LookPoint at){
         vec2 delta=i==0?vec2(-1,0):i==1?vec2(0,1):i==2?vec2(0,-1):vec2(1,0);
         vec2 stored=vec2(delta.x,opts.z>.5?-delta.y:delta.y);
         ivec2 q=clamp(fp+ivec2(stored),ivec2(0),ivec2(size.xy)-1);
-        vec4 other=texelFetch(sampler2D(u_geometry,u_smp),q,0);
-        if(other.b+other.a==0.0){
+        vec4 otherGeom=texelFetch(sampler2D(u_geometry,u_smp),q,0);
+        vec4 otherNative=texelFetch(sampler2D(u_native,u_smp),q,0);
+        if(otherGeom.b+otherGeom.a==0.0){
             // open background behind this pixel is a silhouette; a splat is left to its own contour
-            if(texelFetch(sampler2D(u_native,u_smp),q,0).a<.5) kind=2;
+            if(otherNative.a<.5 && id!=0) kind=2;
         } else {
-            float dz=lookDepth(other)-z;
-            if(dz>edge) kind=2;
-            else if(kind==0 && i<2 && abs(dz)<edge){
-                vec2 xy=other.rg*2.0-1.0;
-                if(dot(nv,vec3(xy,sqrt(max(0.0,1.0-dot(xy,xy)))))<lookInk.z) kind=1;
+            float dz=lookDepth(otherGeom)-z;
+            vec2 xy=otherGeom.rg*2.0-1.0;
+            float normalDot=dot(nv,vec3(xy,sqrt(max(0.0,1.0-dot(xy,xy)))));
+            if(id==127){
+                if(dz>edge) kind=2;
+                else if(kind==0 && i<2 && abs(dz)<edge && normalDot<lookInk.z) kind=1;
+            } else if(id!=0){
+                int other=int(round(otherNative.a*255.0))-128;
+                if(dz>edge || (other!=id && dz>max(lookInk4.x,unit*lookInk4.y))) kind=2;
+                else if(kind==0 && i<2 && other==id && id!=126 && abs(dz)<edge && normalDot<lookInk.z) kind=1;
             }
         }
         if(look.w>0.0){
@@ -1249,6 +1258,10 @@ vec4 lookInked(ivec2 fp,ivec2 p,out LookPoint at){
                 contact+=max(0.0,dot(nv,normalize(ray))-.28)*(1.0-smoothstep(.6,3.9,length(ray)));
             }
         }
+    }
+    if(id==126 && kind==2 && unit<lookInk4.z){
+        at=LookPoint(world,n,albedo,params.r,surface.z,LOOK_INKED);
+        return vec4(lookToLinear(lookFigure.rgb),1.0);
     }
     lin*=1.0-min(.49,contact*look.w);
     float coarse=smoothstep(lookInk3.x,lookInk3.y,unit);
@@ -1621,6 +1634,7 @@ in vec4 shade;
 #ifdef ART_POST
 out vec3 mesh_view_position;
 flat out float mesh_material;
+flat out float mesh_object;
 #endif
 out vec3 mesh_color;
 out vec3 mesh_uv;
@@ -1648,6 +1662,7 @@ void main() {
 #ifdef ART_POST
     mesh_view_position = mat3(view) * world;
     mesh_material = material;
+    mesh_object = top.a;
 #endif
     project_surface(world, mesh_depth);
 }
@@ -1664,6 +1679,7 @@ void main() {
 #ifdef ART_POST
 in vec3 mesh_view_position;
 flat in float mesh_material;
+flat in float mesh_object;
 #endif
 in vec3 mesh_color;
 in vec3 mesh_uv;
@@ -1699,7 +1715,11 @@ void main() {
         vec3 albedo = mix(tile.rgb, alternate, value_tint.a);
         baseCol = splat_user_mesh_texel(tile, albedo, mesh_color * albedo);
     }
+#ifdef ART_POST
+    frag_color = vec4(baseCol, mesh_object > .99 ? 1.0 : (128.0 + round(mesh_object*255.0))/255.0);
+#else
     frag_color = vec4(baseCol,1);
+#endif
 #ifndef ART_POST
     if(facet_lit>.5){
         vec3 normal=normalize(cross(dFdx(facet_position),dFdy(facet_position)));

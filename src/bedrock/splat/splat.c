@@ -2628,6 +2628,8 @@ void splat_render_offscreen(void) {
             rp.lookInk=(Splat_Vec4){{k->ink_depth,k->ink_depth_pixels,k->ink_normal,0}};
             rp.lookInk2=(Splat_Vec4){{k->outline_near,k->outline_far,k->inner_near,k->inner_far}};
             rp.lookInk3=(Splat_Vec4){{k->ink_fade_lo,k->ink_fade_hi,k->ramp_lightness,k->ramp_chroma}};
+            rp.lookInk4=(Splat_Vec4){{k->ink_object_step,k->ink_object_pixels,k->figure_unit,0}};
+            rp.lookFigure=(Splat_Vec4){{k->figure[0],k->figure[1],k->figure[2],0}};
             rp.lookShade=(Splat_Vec4){{k->shade[0],k->shade[1],k->shade[2],0}};
             rp.lookLit=(Splat_Vec4){{k->lit[0],k->lit[1],k->lit[2],0}};
             rp.lookTint=(Splat_Vec4){{k->tint[0],k->tint[1],k->tint[2],0}};

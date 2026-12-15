@@ -100,6 +100,10 @@ Artmesh_Batch *artmesh_create_box(void) {
 }
 void artmesh_instances(Artmesh_Batch *b, const Artmesh_Instance *rows, int count) {
     if (count < 0 || (count && !rows)) fail("invalid instance stream");
+    for (int i = 0; i < count; i++) {
+        const uint8_t code = rows[i].swatch[0][3];
+        if (code != 255 && code > 126) fail("instance object code outside 0..126");
+    }
     if (count > b->capacity) {
         if (b->instances.id) sg_destroy_buffer(b->instances);
         b->capacity = count;

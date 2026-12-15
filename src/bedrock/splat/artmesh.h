@@ -14,6 +14,7 @@ typedef struct {
     float transform[3][4]; // affine rows
     // Where the vertex stage of splat_user.glsl makes a vertex sample the albedo, row 1 supplies
     // the alternate value tint (RGB); A=255 uses the original RGB texture, A=0 its painted value channel.
+    // swatch[0] alpha: object code for a consumer's look, 0..126; 255 = none
     uint8_t swatch[3][4]; // RGB multipliers for authored vertex colour
 } Artmesh_Instance;
 Artmesh_Batch *artmesh_create(const Artmesh_Vertex *vertices, int count);
