@@ -822,6 +822,10 @@ layout(binding=1) uniform fs_resolve_params {
     vec4 lookLampWarm;  // rgb = colour of the look's lamps, w = height above which they light nothing
     vec4 lookLampCool;  // rgb = colour of its lamps of negative reach, w = how many lamps
     vec4 lookLamps[24]; // xyz = place, w = reach (negative: cool)
+    vec4 lookPattern;   // drawings: x = lightness a step, y = texels a world unit, z, w = art pixels a world unit between which they fade in
+    vec4 lookPattern2;  // x = the side of a drawing's square in u_ramps, in texels
+    vec4 lookFinish;    // x = 1: a lone pixel takes the colour of its four neighbours, y = halo of the emitters, w = depth of the scattering air
+    vec4 lookScatter;   // rgb = light the wells scatter in the air, a = the ceiling of that air (world y; 0 = none)
     vec4 lookJoint; // slab floors: x = how much a joint darkens, y = lightness range from slab to slab
     vec4 lookFleck; // rgb = light added to scattered flecks
     vec4 lookWater; // x, z of the shore map's corner, its size in world units, sea level (world y)
@@ -849,7 +853,8 @@ layout(binding=9) uniform texture2D u_shadow;
 @image_sample_type u_dynamic_shadow unfilterable_float
 layout(binding=13) uniform texture2D u_dynamic_shadow;
 layout(binding=10) uniform texture2D u_env;
-// Splat_Look ramps: row r holds the steps of ramp r, dark to light; alpha 0 = no such step
+// Splat_Look ramps: row r (of 64) holds the steps of ramp r, dark to light; alpha 0 = no such step.
+// Below them its drawings, one square under the other, in red: 128 = as it is, a unit = a step lighter or darker
 @image_sample_type u_ramps unfilterable_float
 layout(binding=14) uniform texture2D u_ramps;
 // Splat_Look shore map: r = distance to the shore in 1/32 world units, g > .5 = no water here
@@ -1148,13 +1153,23 @@ int lookWaterStep(vec2 p,float unit,vec3 R,vec3 V){
     return k;
 }
 float lookDepth(vec4 geometry){ return dot(geometry.ba,vec2(256.0,1.0))*(255.0/65535.0)/depth_scale.x; } // world units
-vec4 lookPixel(ivec2 fp,ivec2 p){
+// What a pixel is to the look.
+const int LOOK_OTHER=0;  // not the look's: a splat, an unlit class, open background; keeps its own colour
+const int LOOK_FACE=1;   // a face in a step of its ramp
+const int LOOK_INKED=2;  // a face on a silhouette or a crease
+const int LOOK_WATER=3;
+const int LOOK_GLOW=4;   // an emitter
+struct LookPoint { vec3 world; vec3 n; vec3 albedo; float slab; float behind; int kind; };
+// The first half of the look: the pixel lit in steps, inked and held to its ramp (linear), or the
+// water's step, or its own colour. `at` is what the second half needs to know of the surface.
+vec4 lookInked(ivec2 fp,ivec2 p,out LookPoint at){
     vec4 native=texelFetch(sampler2D(u_native,u_smp),fp,0);
     vec4 surface=texelFetch(sampler2D(u_surface,u_smp),fp,0);
     vec4 center=texelFetch(sampler2D(u_geometry,u_smp),fp,0);
     mat3 toWorld=transpose(mat3(camera));
     bool open=native.a<.5, solid=!open && center.b+center.a>0.0;
     vec3 world=reconstructWorld(p,surface.z,toWorld);
+    at=LookPoint(world,vec3(0.0,1.0,0.0),vec3(0.0),0.0,surface.z,LOOK_OTHER);
     if(lookWater2.x>=0.0 && (open || (solid && world.y<lookWater.w))){
         // nothing stands above the sea here: the water surface, where the view meets it
         vec3 V=toWorld[2]*sign(toWorld[2].y);
@@ -1162,34 +1177,48 @@ vec4 lookPixel(ivec2 fp,ivec2 p){
         vec3 hit=from+V*((lookWater.w-from.y)/V.y);
         if(!lookDry(hit.xz)){
             int k=lookWaterStep(hit.xz,reconstruct.x,toWorld[0],V);
-            vec3 water=lookToLinear(texelFetch(sampler2D(u_ramps,u_smp),ivec2(k,int(lookWater2.x+.5)),0).rgb);
-            return vec4(lookToSrgb(water*lookTint.rgb*mix(vec3(1.0),lookWellTint(hit),lookWellGlow.w)),1.0);
+            at.world=hit; at.kind=LOOK_WATER;
+            return vec4(lookToLinear(texelFetch(sampler2D(u_ramps,u_smp),ivec2(k,int(lookWater2.x+.5)),0).rgb),1.0);
         }
     }
-    if(open) return vec4(native.rgb,phase.w>.5 ? 0.0 : 1.0);
-    // No geometric surface (a splat), a class left unlit, or an emitter: its own colour.
-    if(!solid || surface.w<SPLAT_MATERIAL_PAINTED_MIN || surface.w>SPLAT_MATERIAL_USER_D) return vec4(native.rgb,1.0);
+    if(open) return vec4(lookToLinear(native.rgb),phase.w>.5 ? 0.0 : 1.0);
+    if(solid && surface.w>SPLAT_MATERIAL_USER_D){ at.kind=LOOK_GLOW; return vec4(lookToLinear(native.rgb),1.0); }
+    // No geometric surface (a splat) or a class left unlit: its own colour.
+    if(!solid || surface.w<SPLAT_MATERIAL_PAINTED_MIN) return vec4(lookToLinear(native.rgb),1.0);
     vec3 nv=vec3(surface.xy,sqrt(max(0.0,1.0-dot(surface.xy,surface.xy))));
     vec3 n=normalize(toWorld*nv);
     float sunShare=splat_user_sun_share(world,castVisibility(world,n));
-    // light wells: where along the period this point lies, and how far from the middle of its band
-    bool wells=lookWell2.x>0.0;
-    if(wells){
+    // light wells: how far from the middle of its band this point lies
+    if(lookWell2.x>0.0){
         float off=abs(mod(dot(world,lookWell.xyz)+lookWell.w,lookWell2.x)-.5*lookWell2.x);
         sunShare*=lookWell2.w+lookWell3.x*(1.0-smoothstep(lookWell2.y,lookWell2.z,off));
     }
     float direct=sunVector.w*sunShare*max(dot(n,sunVector.xyz),0.0);
     float irradiance=lookLight.x+lookLight.y*max(n.y,0.0)+dot(n,lookSkew.xyz)+lookLight.z*direct;
+    float unit=reconstruct.x; // world units an art pixel
+    // the material's row of the ramps, its parameters, and its drawing on the surface colour
+    int ramp=-1;
+    vec4 params=vec4(0.0);
+    if(surface.w>=SPLAT_MATERIAL_RAMP_FIRST && surface.w<SPLAT_MATERIAL_RAMP_FIRST+look.y){
+        ramp=int(floor(surface.w))-2;
+        if(look.z<7.5) params=floor(texelFetch(sampler2D(u_ramps,u_smp),ivec2(7,ramp),0)*255.0+.5);
+    }
+    float drawn=0.0;
+    if(params.g>0.5 && params.b>0.5){
+        // on the face the normal looks out of most squarely: the ground plane, or a wall's length and height
+        vec2 q=abs(n.y)>.72 ? world.xz : vec2(abs(n.x)>.72 ? world.z : world.x,world.y);
+        ivec2 texel=ivec2(mod(floor(q*lookPattern.y),params.b))+ivec2(0,64+int(lookPattern2.x+.5)*(int(params.g+.5)-1));
+        drawn=texelFetch(sampler2D(u_ramps,u_smp),texel,0).r*255.0-128.0;
+    }
     float level=lookBandA.x;
     if(irradiance>.5*(lookBandA.x+lookBandA.y)) level=lookBandA.y;
     if(irradiance>.5*(lookBandA.y+lookBandA.z)) level=lookBandA.z;
     if(irradiance>.5*(lookBandA.z+lookBandA.w)) level=lookBandA.w;
     if(irradiance>.5*(lookBandA.w+lookBandB.x)) level=lookBandB.x;
     level=max(level,lookBandB.y);
-    vec3 albedo=lookToLinear(native.rgb);
+    vec3 albedo=lookToLinear(native.rgb)*max(.28,1.0+drawn*lookPattern.x*smoothstep(lookPattern.z,lookPattern.w,1.0/unit));
     vec3 lin=albedo*level*mix(lookShade.rgb,lookLit.rgb,clamp(direct,0.0,1.0));
 
-    float unit=reconstruct.x; // world units an art pixel
     float z=lookDepth(center);
     float edge=max(lookInk.x,lookInk.y*unit);
     float reach=clamp(.52/unit,1.0,6.0);
@@ -1225,48 +1254,94 @@ vec4 lookPixel(ivec2 fp,ivec2 p){
     float coarse=smoothstep(lookInk3.x,lookInk3.y,unit);
     if(kind==2) lin*=mix(lookInk2.x,lookInk2.y,coarse);
     else if(kind==1) lin*=mix(lookInk2.z,lookInk2.w,coarse);
-
-    float slab=0.0;
-    if(surface.w>=SPLAT_MATERIAL_RAMP_FIRST && surface.w<SPLAT_MATERIAL_RAMP_FIRST+look.y){
-        int ramp=int(floor(surface.w))-2;
-        lin=lookRampStep(ramp,lin);
-        if(look.z<7.5) slab=floor(texelFetch(sampler2D(u_ramps,u_smp),ivec2(7,ramp),0).r*255.0+.5);
-    }
-
-    lin*=lookTint.rgb*lookWellTint(world);
-    if(slab>0.0){
-        // joints between slabs, one art pixel wide whatever the zoom, and flecks on the slabs
-        vec2 ground=world.xz;
-        vec2 seam=abs(fract(ground/slab+.5)-.5)*slab;
-        vec3 R=toWorld[0],U=toWorld[1],V=toWorld[2];
-        vec2 stride=unit*(abs(R.xz)+abs(U.xz-U.y*V.xz/V.y));
-        float joint=1.0-step(.36,min(seam.x/stride.x,seam.y/stride.y));
-        float wide=smoothstep(3.4,10.0,1.0/unit);
-        float fleck=lookNoise(floor(ground*3.1)*.29);
-        lin*=1.0-.5*lookJoint.y+lookJoint.y*lookHash(floor(ground/slab))-lookJoint.x*joint*wide*step(.23,fleck);
-        lin+=lookFleck.rgb*step(.82,fleck)*wide;
-    }
-    lin+=fragmentLamps(world,n)*lookLight.w*(lookBandB.z+lookBandB.w*albedo);
-    if(world.y<lookLampWarm.w){
-        vec3 lamps=vec3(0.0);
-        for(int j=0;j<24;j++){
-            if(float(j)>=lookLampCool.w) break;
-            vec3 D=lookLamps[j].xyz-world;
-            float reach=abs(lookLamps[j].w);
-            if(dot(D,D)>=reach*reach) continue;
-            float dist=length(D),strength=1.0-dist/reach;
-            lamps+=(lookLamps[j].w<0.0?lookLampCool.rgb:lookLampWarm.rgb)*strength*strength*(.19+.81*max(0.0,dot(n,D)/max(.02,dist)));
+    if(ramp>=0) lin=lookRampStep(ramp,lin);
+    at=LookPoint(world,n,albedo,params.r,surface.z,kind==0 ? LOOK_FACE : LOOK_INKED);
+    return vec4(lin,1.0);
+}
+// The look, both halves: the inked pixel, a lone pixel taken into its surroundings, then the tint
+// of the light wells, slab joints, the local lights and their halo, and the haze.
+vec4 lookPixel(ivec2 fp,ivec2 p){
+    LookPoint at,unused;
+    vec4 inked=lookInked(fp,p,at);
+    if(at.kind==LOOK_OTHER) return vec4(lookToSrgb(inked.rgb),inked.a);
+    vec3 lin=inked.rgb;
+    ivec2 up=ivec2(0,opts.z>.5?-1:1),last=ivec2(size.xy)-1;
+    if(at.kind==LOOK_FACE && lookFinish.x>.5 && all(greaterThan(fp,ivec2(0))) && all(lessThan(fp,last))){
+        // a pixel alone among four alike takes their colour
+        vec3 a=lookInked(fp+ivec2(1,0),p+ivec2(1,0),unused).rgb,b=lookInked(fp-ivec2(1,0),p-ivec2(1,0),unused).rgb;
+        if(a==b && a!=lin){
+            vec3 c=lookInked(fp+up,p+ivec2(0,1),unused).rgb,d=lookInked(fp-up,p-ivec2(0,1),unused).rgb;
+            if(b==c && c==d) lin=a;
         }
-        lin+=lamps*lookLight.w*(lookBandB.z+lookBandB.w*albedo);
     }
+    vec3 world=at.world,n=at.n;
+    float unit=reconstruct.x;
+    mat3 toWorld=transpose(mat3(camera));
+    vec3 V=toWorld[2]*sign(toWorld[2].y);
+    bool water=at.kind==LOOK_WATER,glow=at.kind==LOOK_GLOW;
+    if(!glow) lin*=lookTint.rgb*(water ? mix(vec3(1.0),lookWellTint(world),lookWellGlow.w) : lookWellTint(world));
     ivec2 dp=p+ivec2(phase.xy);
     float threshold=(bayer((dp.x&3)+((dp.y&3)<<2))+.5)/16.0;
-    float below=max(0.0,lookLow2.x-world.y);
-    lin=mix(lin,lookToLinear(lookLow.rgb),clamp(floor(lookLow2.y*below+threshold)*lookLow2.z,0.0,lookLow.a));
-    float height=size.y*unit;
-    float behind=clamp((surface.z*reconstruct.z-lookHaze2.x*height)/max(lookHaze2.y*height,1e-4),0.0,1.0);
-    float steps=max(lookHaze2.z,1.0);
-    lin=mix(lin,lookToLinear(lookHaze.rgb),lookHaze.a*floor(behind*steps+threshold)/steps);
+    if(!water){
+        if(at.slab>0.0){
+            // joints between slabs, one art pixel wide whatever the zoom, and flecks on the slabs
+            vec2 ground=world.xz;
+            vec2 seam=abs(fract(ground/at.slab+.5)-.5)*at.slab;
+            vec3 R=toWorld[0],U=toWorld[1];
+            vec2 stride=unit*(abs(R.xz)+abs(U.xz-U.y*V.xz/V.y));
+            float joint=1.0-step(.36,min(seam.x/stride.x,seam.y/stride.y));
+            float wide=smoothstep(3.4,10.0,1.0/unit);
+            float fleck=lookNoise(floor(ground*3.1)*.29);
+            lin*=1.0-.5*lookJoint.y+lookJoint.y*lookHash(floor(ground/at.slab))-lookJoint.x*joint*wide*step(.23,fleck);
+            lin+=lookFleck.rgb*step(.82,fleck)*wide;
+        }
+        if(!glow){
+            lin+=fragmentLamps(world,n)*lookLight.w*(lookBandB.z+lookBandB.w*at.albedo);
+            if(world.y<lookLampWarm.w){
+                vec3 lamps=vec3(0.0);
+                for(int j=0;j<24;j++){
+                    if(float(j)>=lookLampCool.w) break;
+                    vec3 D=lookLamps[j].xyz-world;
+                    float reach=abs(lookLamps[j].w);
+                    if(dot(D,D)>=reach*reach) continue;
+                    float dist=length(D),strength=1.0-dist/reach;
+                    lamps+=(lookLamps[j].w<0.0?lookLampCool.rgb:lookLampWarm.rgb)*strength*strength*(.19+.81*max(0.0,dot(n,D)/max(.02,dist)));
+                }
+                lin+=lamps*lookLight.w*(lookBandB.z+lookBandB.w*at.albedo);
+            }
+        }
+        float below=max(0.0,lookLow2.x-world.y);
+        lin=mix(lin,lookToLinear(lookLow.rgb),clamp(floor(lookLow2.y*below+threshold)*lookLow2.z,0.0,lookLow.a));
+        float height=size.y*unit;
+        float behind=clamp((at.behind*reconstruct.z-lookHaze2.x*height)/max(lookHaze2.y*height,1e-4),0.0,1.0);
+        float steps=max(lookHaze2.z,1.0);
+        lin=mix(lin,lookToLinear(lookHaze.rgb),lookHaze.a*floor(behind*steps+threshold)/steps);
+    }
+    if(lookScatter.a>0.0 && lookWell2.x>0.0){
+        // light of the wells scattered in the air between the eye and the surface, below a ceiling
+        float across=dot(world,lookWell.xyz)+lookWell.w,travel=dot(V,lookWell.xyz);
+        float mist=clamp(lookScatter.a-world.y,0.0,lookFinish.w);
+        float ray=mist/V.y,scatter=0.0;
+        for(int j=0;j<12;j++){
+            float k=(float(j)+threshold)/12.0;
+            float off=abs(mod(across+travel*ray*k,lookWell2.x)-.5*lookWell2.x);
+            scatter+=(1.0-smoothstep(lookWell3.y,lookWell3.z,off))*(.95-.58*k);
+        }
+        lin+=lookScatter.rgb*scatter*mist/lookScatter.a/12.0;
+    }
+    if(lookFinish.y>0.0){
+        // halo of the emitters around this pixel
+        vec3 halo=vec3(0.0);
+        for(int i=0;i<12;i++){
+            float angle=float(i)*2.39996;
+            ivec2 q=clamp(fp+ivec2(round(vec2(cos(angle),sin(angle))*(1.0+float(i)*.51))),ivec2(0),last);
+            vec4 there=texelFetch(sampler2D(u_surface,u_smp),q,0);
+            vec4 geometry=texelFetch(sampler2D(u_geometry,u_smp),q,0);
+            if(geometry.b+geometry.a>0.0 && there.w>SPLAT_MATERIAL_USER_D)
+                halo+=lookToLinear(texelFetch(sampler2D(u_native,u_smp),q,0).rgb)*(1.0-float(i)*.063);
+        }
+        lin+=halo*lookFinish.y;
+    }
     return vec4(lookToSrgb(lin),1.0);
 }
 #endif

@@ -720,6 +720,8 @@ static sg_image look_ramp_image;
 static sg_view look_ramp_texture;
 static float look_lamps[SPLAT_LOOK_LAMPS][4];
 static int look_lamp_count;
+static uint8_t *look_patterns;
+static int look_pattern_side = 1, look_pattern_layers = 1;
 static sg_image look_water_image;
 static sg_view look_water_texture;
 void splat_set_look(const Splat_Look *settings) {
@@ -739,6 +741,38 @@ void splat_set_look_lamps(const float (*lamps)[4], int count) {
     if (count < 0 || count > SPLAT_LOOK_LAMPS || (count && !lamps)) SPLAT_FATAL("[splat] look lamps: 0..%d rows expected\n", SPLAT_LOOK_LAMPS);
     if (count) memcpy(look_lamps, lamps, sizeof(float[4]) * (size_t)count);
     look_lamp_count = count;
+}
+void splat_set_look_patterns(const uint8_t *r8, int side, int layers) {
+    if (!r8 || side < 1 || side > 256 || layers < 1 || layers > 32) SPLAT_FATAL("[splat] look patterns: 1..32 drawings of at most 256 texels a side expected\n");
+    uint8_t *copy = malloc((size_t)side * side * layers);
+    if (!copy) SPLAT_FATAL("[splat] look patterns: out of memory\n");
+    memcpy(copy, r8, (size_t)side * side * layers);
+    free(look_patterns);
+    look_patterns = copy;
+    look_pattern_side = side;
+    look_pattern_layers = layers;
+    look_ramps_dirty = true;
+}
+// The ramps and the drawings share one image (a stage has few texture slots): the ramp rows on top,
+// SPLAT_LOOK_RAMPS of them, the drawings below, one square after the other, in the red channel.
+static void look_image_upload(void) {
+    const int side = look_patterns ? look_pattern_side : 1, layers = look_patterns ? look_pattern_layers : 1;
+    const int w = side > SPLAT_LOOK_STEPS ? side : SPLAT_LOOK_STEPS, h = SPLAT_LOOK_RAMPS + side * layers;
+    uint8_t *px = calloc((size_t)w * h, 4);
+    if (!px) SPLAT_FATAL("[splat] look image: out of memory\n");
+    for (int r = 0; r < SPLAT_LOOK_RAMPS; r++) memcpy(px + (size_t)r * w * 4, look_ramp_px + r * SPLAT_LOOK_STEPS * 4, SPLAT_LOOK_STEPS * 4);
+    for (int y = 0; y < side * layers; y++)
+        for (int x = 0; x < side; x++)
+            px[((size_t)(SPLAT_LOOK_RAMPS + y) * w + x) * 4] = look_patterns ? look_patterns[(size_t)y * side + x] : 128;
+    if (look_ramp_image.id) { sg_destroy_view(look_ramp_texture); sg_destroy_image(look_ramp_image); }
+    look_ramp_image = sg_make_image(&(sg_image_desc){
+        .width = w, .height = h, .pixel_format = SG_PIXELFORMAT_RGBA8,
+        .data.mip_levels[0] = {.ptr = px, .size = (size_t)w * h * 4},
+        .label = "splat-look-ramps",
+    });
+    look_ramp_texture = sg_make_view(&(sg_view_desc){.texture = {.image = look_ramp_image}});
+    free(px);
+    if (sg_query_image_state(look_ramp_image) != SG_RESOURCESTATE_VALID) SPLAT_FATAL("[splat] look image: upload failed\n");
 }
 void splat_set_look_water(const uint8_t *rg, int width, int height) {
     if (!rg || width < 1 || height < 1 || width > 4096 || height > 4096) SPLAT_FATAL("[splat] look water: a map of 1..4096 texels a side expected\n");
@@ -1237,14 +1271,7 @@ void splat_init(void) {
     });
     S.own_tex = sg_make_view(&(sg_view_desc){.texture = {.image = S.own_img}});
     S.own_dirty = true;
-    look_ramp_image = sg_make_image(&(sg_image_desc){
-        .usage = {.dynamic_update = true},
-        .width = SPLAT_LOOK_STEPS,
-        .height = SPLAT_LOOK_RAMPS,
-        .pixel_format = SG_PIXELFORMAT_RGBA8,
-        .label = "splat-look-ramps",
-    });
-    look_ramp_texture = sg_make_view(&(sg_view_desc){.texture = {.image = look_ramp_image}});
+    look_image_upload();
     look_ramps_dirty = true;
     if (post_enabled) splat_set_look_water((const uint8_t[2]){255, 0}, 1, 1);
     const float unlit[4]={0};
@@ -2559,7 +2586,7 @@ void splat_render_offscreen(void) {
         S.own_dirty = false;
     }
     if (look_ramps_dirty) {
-        sg_update_image(look_ramp_image, &(sg_image_data){.mip_levels[0] = {.ptr = look_ramp_px, .size = sizeof look_ramp_px}});
+        look_image_upload();
         look_ramps_dirty = false;
     }
     blended_prepare(&S.samples);
@@ -2618,6 +2645,10 @@ void splat_render_offscreen(void) {
             rp.lookLampWarm=(Splat_Vec4){{k->lamp_warm[0],k->lamp_warm[1],k->lamp_warm[2],k->lamp_ceiling}};
             rp.lookLampCool=(Splat_Vec4){{k->lamp_cool[0],k->lamp_cool[1],k->lamp_cool[2],(float)look_lamp_count}};
             memcpy(rp.lookLamps,look_lamps,sizeof look_lamps);
+            rp.lookPattern=(Splat_Vec4){{k->pattern_gain,k->pattern_density,k->pattern_lod_lo,k->pattern_lod_hi}};
+            rp.lookPattern2=(Splat_Vec4){{(float)look_pattern_side,0,0,0}};
+            rp.lookFinish=(Splat_Vec4){{k->lone_pixels,k->halo,0,k->scatter_depth}};
+            rp.lookScatter=(Splat_Vec4){{k->scatter[0],k->scatter[1],k->scatter[2],k->scatter_ceiling}};
             rp.lookJoint=(Splat_Vec4){{k->joint_dark,k->slab_vary,0,0}};
             rp.lookFleck=(Splat_Vec4){{k->fleck[0],k->fleck[1],k->fleck[2],0}};
             if (k->water_ramp >= 0 && (k->water_ramp >= look_ramps || k->water_size <= 0)) SPLAT_FATAL("[splat] look water: ramp %g of %d, size %g\n", k->water_ramp, look_ramps, k->water_size);

@@ -225,6 +225,15 @@ typedef struct Splat_Look {
     // Point lights of the look (splat_set_look_lamps), added after the ramp with the gain `lamp`:
     // their two colours, and the height (world y) above which nothing is lit by them.
     float lamp_warm[3], lamp_cool[3], lamp_ceiling;
+    // Drawings (splat_set_look_patterns) on the materials whose parameters name one: a drawing
+    // lightens or darkens the surface colour by pattern_gain a step, at pattern_density texels a
+    // world unit, fading out between pattern_lod_lo and pattern_lod_hi art pixels a world unit.
+    float pattern_gain, pattern_density, pattern_lod_lo, pattern_lod_hi;
+    float lone_pixels;                // 1 = a face pixel alone among four alike takes their colour
+    float halo;                       // light the emitters shed on the pixels around them
+    // Light of the wells scattered in the air under scatter_ceiling (world y; 0 = none), at most
+    // scatter_depth world units of it.
+    float scatter[3], scatter_ceiling, scatter_depth;
 } Splat_Look;
 void splat_set_look(const Splat_Look *look);  // NULL: no look, the picture is finished as before
 // The ramps of the look: `ramps` rows of `steps` RGBA8 colours, dark to light (alpha 0 = no such
@@ -232,7 +241,8 @@ void splat_set_look(const Splat_Look *look);  // NULL: no look, the picture is f
 // other classes keep their lit colour. Copied now; render thread.
 void splat_set_look_ramps(const uint8_t *rgba, int ramps, int steps);
 // Parameters of the materials of the look, four bytes a ramp row: [0] slab size of its floor joints
-// in world units (0 = none); [1..3] unused, 0. Needs ramps of at most SPLAT_LOOK_STEPS - 1 steps
+// in world units (0 = none); [1] its drawing, 1 + the layer of splat_set_look_patterns (0 = none);
+// [2] the side of that drawing in texels; [3] unused, 0. Needs ramps of at most SPLAT_LOOK_STEPS - 1 steps
 // (the parameters ride in the last column of the ramp image). Copied now; render thread.
 void splat_set_look_materials(const uint8_t *params, int ramps);
 // The shore map of the look's water: width * height texels of two bytes, rows running towards +z.
@@ -243,6 +253,10 @@ void splat_set_look_water(const uint8_t *rg, int width, int height);
 // The point lights of the look: count rows of x, y, z and a reach in world units, at most
 // SPLAT_LOOK_LAMPS; a negative reach is a light of the cool colour. Light falls off to nothing at
 // the reach. Copied now; render thread.
+// The drawings of the look: `layers` squares of `side` texels one after the other, one byte a
+// texel: 128 leaves the surface as it is, each unit above or below is one step lighter or darker.
+// A drawing smaller than `side` lies in the first texels of its rows. Copied now; render thread.
+void splat_set_look_patterns(const uint8_t *r8, int side, int layers);
 #define SPLAT_LOOK_LAMPS 24
 void splat_set_look_lamps(const float (*lamps)[4], int count);
 // A render-thread change to immutable caster geometry or its alpha mask.
