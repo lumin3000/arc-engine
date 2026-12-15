@@ -210,7 +210,9 @@ typedef struct Splat_Look {
     float well_beam_lo, well_beam_hi;   // the same distances for the tint, applied after the ramp
     float well_slit_at, well_slit_lo, well_slit_hi; // a narrow second band beside each: its distance, and its fade
     float well_slit_gain, well_slit_side; // its strength, and how far along the period it lies
-    float well_shade[3];              // tint outside the bands (inside is untinted)
+    float well_shade[3];              // tint outside the bands
+    float well_glow[3];               // tint inside them
+    float well_water;                 // how much of that tint the water takes (0..1)
     // Joints of a slab floor, for materials whose parameters name a slab size (splat_set_look_materials).
     float joint_dark;                 // how much a joint darkens
     float slab_vary;                  // lightness range from slab to slab
@@ -220,6 +222,9 @@ typedef struct Splat_Look {
     // water_ramp < 0 = none. Its shore map (splat_set_look_water) covers the square of water_size
     // world units from (water_x0, water_z0).
     float water_ramp, sea_level, water_x0, water_z0, water_size;
+    // Point lights of the look (splat_set_look_lamps), added after the ramp with the gain `lamp`:
+    // their two colours, and the height (world y) above which nothing is lit by them.
+    float lamp_warm[3], lamp_cool[3], lamp_ceiling;
 } Splat_Look;
 void splat_set_look(const Splat_Look *look);  // NULL: no look, the picture is finished as before
 // The ramps of the look: `ramps` rows of `steps` RGBA8 colours, dark to light (alpha 0 = no such
@@ -235,6 +240,11 @@ void splat_set_look_materials(const uint8_t *params, int ramps);
 // above 127 marks a place with no water. Without a map the water is open everywhere. Copied now;
 // render thread.
 void splat_set_look_water(const uint8_t *rg, int width, int height);
+// The point lights of the look: count rows of x, y, z and a reach in world units, at most
+// SPLAT_LOOK_LAMPS; a negative reach is a light of the cool colour. Light falls off to nothing at
+// the reach. Copied now; render thread.
+#define SPLAT_LOOK_LAMPS 24
+void splat_set_look_lamps(const float (*lamps)[4], int count);
 // A render-thread change to immutable caster geometry or its alpha mask.
 void splat_static_changed(void);
 void splat_enable_sun(const uint8_t ramp_indices[64][3]);

@@ -144,6 +144,8 @@ look 还可以带自己的光：`light_dir` 不全为 0 时直射光方向固定
 
 水面：`water_ramp` 不小于 0 时，海平面（`sea_level`）以上没有东西的像素画成那个高度上的水面，颜色取该色带的五阶（深水、浅水、近岸、白沫、岸下亮边），带漂移的色块和屏幕上大小不变的短波纹。`splat_set_look_water` 给岸线图（每个纹素两个字节：到最近岸线的距离、是否无水），不给时到处是开阔水面。水面的分档阈值和波纹尺寸写在着色器里，不是参数。
 
+点光：`splat_set_look_lamps` 给最多 24 盏（位置加照程，照程为负的用冷色），取色之后按 `lamp` 增益叠加，`lamp_ceiling` 以上不受照。井光带内、带外的色调分别是 `well_glow`、`well_shade`，`well_water` 是水面吃多少这个色调。
+
 `Splat_Look` 的每个字段见 `src/bedrock/splat/splat.h`。不设 look 时，原来的成像逐像素不变。这条路径目前只在 macOS Metal 上看过图；HLSL 和 GLSL ES 能编译，没有实机验证。
 
 ## 测试项目 splat-neutral（2026-12-11）

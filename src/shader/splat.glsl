@@ -818,6 +818,10 @@ layout(binding=1) uniform fs_resolve_params {
     vec4 lookWell3; // x = direct light a band adds, y, z = fade of the tint, w = distance of the slit
     vec4 lookWell4; // slit: x, y = fade, z = strength, w = how far along the period it lies
     vec4 lookWellShade; // rgb = tint outside the bands
+    vec4 lookWellGlow;  // rgb = tint inside them, w = how much of the wells' tint the water takes
+    vec4 lookLampWarm;  // rgb = colour of the look's lamps, w = height above which they light nothing
+    vec4 lookLampCool;  // rgb = colour of its lamps of negative reach, w = how many lamps
+    vec4 lookLamps[24]; // xyz = place, w = reach (negative: cool)
     vec4 lookJoint; // slab floors: x = how much a joint darkens, y = lightness range from slab to slab
     vec4 lookFleck; // rgb = light added to scattered flecks
     vec4 lookWater; // x, z of the shore map's corner, its size in world units, sea level (world y)
@@ -1094,6 +1098,14 @@ float lookNoise(vec2 p){
     vec2 a=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);
     return mix(mix(lookHash(a),lookHash(a+vec2(1,0)),f.x),mix(lookHash(a+vec2(0,1)),lookHash(a+vec2(1,1)),f.x),f.y);
 }
+// the tint of the light wells at a point: lookWellShade outside the bands, lookWellGlow inside
+vec3 lookWellTint(vec3 world){
+    if(lookWell2.x<=0.0) return vec3(1.0);
+    float along=mod(dot(world,lookWell.xyz)+lookWell.w,lookWell2.x)-.5*lookWell2.x,off=abs(along);
+    float beam=1.0-smoothstep(lookWell3.y,lookWell3.z,off);
+    float slit=(1.0-smoothstep(lookWell4.x,lookWell4.y,abs(off-lookWell3.w)))*step(lookWell4.w,along);
+    return mix(lookWellShade.rgb,lookWellGlow.rgb,clamp(beam+lookWell4.z*slit,0.0,1.0));
+}
 // world distance to the nearest shore, at most 8
 float lookShore(vec2 ground){
     vec2 uv=(ground-lookWater.xy)/lookWater.z;
@@ -1151,7 +1163,7 @@ vec4 lookPixel(ivec2 fp,ivec2 p){
         if(!lookDry(hit.xz)){
             int k=lookWaterStep(hit.xz,reconstruct.x,toWorld[0],V);
             vec3 water=lookToLinear(texelFetch(sampler2D(u_ramps,u_smp),ivec2(k,int(lookWater2.x+.5)),0).rgb);
-            return vec4(lookToSrgb(water*lookTint.rgb),1.0);
+            return vec4(lookToSrgb(water*lookTint.rgb*mix(vec3(1.0),lookWellTint(hit),lookWellGlow.w)),1.0);
         }
     }
     if(open) return vec4(native.rgb,phase.w>.5 ? 0.0 : 1.0);
@@ -1162,10 +1174,8 @@ vec4 lookPixel(ivec2 fp,ivec2 p){
     float sunShare=splat_user_sun_share(world,castVisibility(world,n));
     // light wells: where along the period this point lies, and how far from the middle of its band
     bool wells=lookWell2.x>0.0;
-    float along=0.0,off=0.0;
     if(wells){
-        along=mod(dot(world,lookWell.xyz)+lookWell.w,lookWell2.x)-.5*lookWell2.x;
-        off=abs(along);
+        float off=abs(mod(dot(world,lookWell.xyz)+lookWell.w,lookWell2.x)-.5*lookWell2.x);
         sunShare*=lookWell2.w+lookWell3.x*(1.0-smoothstep(lookWell2.y,lookWell2.z,off));
     }
     float direct=sunVector.w*sunShare*max(dot(n,sunVector.xyz),0.0);
@@ -1223,13 +1233,7 @@ vec4 lookPixel(ivec2 fp,ivec2 p){
         if(look.z<7.5) slab=floor(texelFetch(sampler2D(u_ramps,u_smp),ivec2(7,ramp),0).r*255.0+.5);
     }
 
-    vec3 tint=lookTint.rgb;
-    if(wells){
-        float beam=1.0-smoothstep(lookWell3.y,lookWell3.z,off);
-        float slit=(1.0-smoothstep(lookWell4.x,lookWell4.y,abs(off-lookWell3.w)))*step(lookWell4.w,along);
-        tint*=mix(lookWellShade.rgb,vec3(1.0),clamp(beam+lookWell4.z*slit,0.0,1.0));
-    }
-    lin*=tint;
+    lin*=lookTint.rgb*lookWellTint(world);
     if(slab>0.0){
         // joints between slabs, one art pixel wide whatever the zoom, and flecks on the slabs
         vec2 ground=world.xz;
@@ -1243,6 +1247,18 @@ vec4 lookPixel(ivec2 fp,ivec2 p){
         lin+=lookFleck.rgb*step(.82,fleck)*wide;
     }
     lin+=fragmentLamps(world,n)*lookLight.w*(lookBandB.z+lookBandB.w*albedo);
+    if(world.y<lookLampWarm.w){
+        vec3 lamps=vec3(0.0);
+        for(int j=0;j<24;j++){
+            if(float(j)>=lookLampCool.w) break;
+            vec3 D=lookLamps[j].xyz-world;
+            float reach=abs(lookLamps[j].w);
+            if(dot(D,D)>=reach*reach) continue;
+            float dist=length(D),strength=1.0-dist/reach;
+            lamps+=(lookLamps[j].w<0.0?lookLampCool.rgb:lookLampWarm.rgb)*strength*strength*(.19+.81*max(0.0,dot(n,D)/max(.02,dist)));
+        }
+        lin+=lamps*lookLight.w*(lookBandB.z+lookBandB.w*albedo);
+    }
     ivec2 dp=p+ivec2(phase.xy);
     float threshold=(bayer((dp.x&3)+((dp.y&3)<<2))+.5)/16.0;
     float below=max(0.0,lookLow2.x-world.y);

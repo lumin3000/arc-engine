@@ -718,6 +718,8 @@ static int look_ramps, look_steps;
 static uint8_t look_ramp_px[SPLAT_LOOK_RAMPS * SPLAT_LOOK_STEPS * 4];
 static sg_image look_ramp_image;
 static sg_view look_ramp_texture;
+static float look_lamps[SPLAT_LOOK_LAMPS][4];
+static int look_lamp_count;
 static sg_image look_water_image;
 static sg_view look_water_texture;
 void splat_set_look(const Splat_Look *settings) {
@@ -732,6 +734,11 @@ void splat_set_look_ramps(const uint8_t *rgba, int ramps, int steps) {
     for (int r = 0; r < ramps; r++) memcpy(look_ramp_px + r * SPLAT_LOOK_STEPS * 4, rgba + r * steps * 4, (size_t)steps * 4);
     look_ramps = ramps; look_steps = steps;
     look_ramps_dirty = true;
+}
+void splat_set_look_lamps(const float (*lamps)[4], int count) {
+    if (count < 0 || count > SPLAT_LOOK_LAMPS || (count && !lamps)) SPLAT_FATAL("[splat] look lamps: 0..%d rows expected\n", SPLAT_LOOK_LAMPS);
+    if (count) memcpy(look_lamps, lamps, sizeof(float[4]) * (size_t)count);
+    look_lamp_count = count;
 }
 void splat_set_look_water(const uint8_t *rg, int width, int height) {
     if (!rg || width < 1 || height < 1 || width > 4096 || height > 4096) SPLAT_FATAL("[splat] look water: a map of 1..4096 texels a side expected\n");
@@ -2607,6 +2614,10 @@ void splat_render_offscreen(void) {
             rp.lookWell3=(Splat_Vec4){{k->well_lit_gain,k->well_beam_lo,k->well_beam_hi,k->well_slit_at}};
             rp.lookWell4=(Splat_Vec4){{k->well_slit_lo,k->well_slit_hi,k->well_slit_gain,k->well_slit_side}};
             rp.lookWellShade=(Splat_Vec4){{k->well_shade[0],k->well_shade[1],k->well_shade[2],0}};
+            rp.lookWellGlow=(Splat_Vec4){{k->well_glow[0],k->well_glow[1],k->well_glow[2],k->well_water}};
+            rp.lookLampWarm=(Splat_Vec4){{k->lamp_warm[0],k->lamp_warm[1],k->lamp_warm[2],k->lamp_ceiling}};
+            rp.lookLampCool=(Splat_Vec4){{k->lamp_cool[0],k->lamp_cool[1],k->lamp_cool[2],(float)look_lamp_count}};
+            memcpy(rp.lookLamps,look_lamps,sizeof look_lamps);
             rp.lookJoint=(Splat_Vec4){{k->joint_dark,k->slab_vary,0,0}};
             rp.lookFleck=(Splat_Vec4){{k->fleck[0],k->fleck[1],k->fleck[2],0}};
             if (k->water_ramp >= 0 && (k->water_ramp >= look_ramps || k->water_size <= 0)) SPLAT_FATAL("[splat] look water: ramp %g of %d, size %g\n", k->water_ramp, look_ramps, k->water_size);
