@@ -823,6 +823,7 @@ layout(binding=1) uniform fs_resolve_params {
     vec4 lookWellGlow;  // rgb = tint inside them, w = how much of the wells' tint the water takes
     vec4 lookLampWarm;  // rgb = colour of the look's lamps, w = height above which they light nothing
     vec4 lookLampCool;  // rgb = colour of its lamps of negative reach, w = how many lamps
+    vec4 lookLampField; // the lamps of the light field: x = share of its radius a lamp reaches as a point light of the look (0: added as without a look), y = their height
     vec4 lookLamps[24]; // xyz = place, w = reach (negative: cool)
     vec4 lookPattern;   // drawings: x = lightness a step, y = texels a world unit, z, w = art pixels a world unit between which they fade in
     vec4 lookPattern2;  // x = the side of a drawing's square in u_ramps, in texels
@@ -1296,6 +1297,34 @@ vec4 lookInked(ivec2 fp,ivec2 p,out LookPoint at){
     at=LookPoint(world,n,albedo,params.r,surface.z,kind==0 ? LOOK_FACE : LOOK_INKED);
     return vec4(lin,1.0);
 }
+// The lamps of the light field (splat_set_lights) as point lights of the look: each lamp the
+// pixel's cell lists stands at the height lookLampField.y, reaches its radius times
+// lookLampField.x and has the look's warm colour, or the cool one where it is bluer than red.
+vec3 lookFieldLamps(vec3 world,vec3 normal){
+    ivec2 cell=ivec2(floor(world.xz))-ivec2(lightRect.xy);
+    if(any(lessThan(cell,ivec2(0))) || any(greaterThanEqual(cell,ivec2(lightRect.zw)))) return vec3(0);
+    int width=textureSize(sampler2D(u_lamps,u_smp),0).x;
+    int header=1+cell.y*int(lightRect.z)+cell.x;
+    vec2 span=texelFetch(sampler2D(u_lamps,u_smp),ivec2(header%width,header/width),0).xy;
+    vec3 energy=vec3(0);
+    for(int i=0;i<int(span.y);i++){
+        int id=int(span.x)+i;
+        vec4 lamp=texelFetch(sampler2D(u_lamps,u_smp),ivec2(id%width,id/width),0);
+        float colour=lamp.w,gain=1.0;
+        if(lamp.w<0.0){
+            int p=int(-lamp.w);
+            vec4 profile=texelFetch(sampler2D(u_lamps,u_smp),ivec2(p%width,p/width),0);
+            colour=profile.x; gain=profile.w;
+        }
+        vec3 D=vec3(lamp.x,lookLampField.y,lamp.y)-world;
+        float reach=lamp.z*lookLampField.x;
+        if(dot(D,D)>=reach*reach) continue;
+        float dist=length(D),strength=1.0-dist/reach;
+        int rgb=int(colour);
+        energy+=((rgb&255)>(rgb>>16)?lookLampCool.rgb:lookLampWarm.rgb)*gain*strength*strength*(.19+.81*max(0.0,dot(normal,D)/max(.02,dist)));
+    }
+    return energy;
+}
 // The look, both halves: the inked pixel, a lone pixel taken into its surroundings, then the tint
 // of the light wells, slab joints, the local lights and their halo, and the haze.
 vec4 lookPixel(ivec2 fp,ivec2 p){
@@ -1334,9 +1363,9 @@ vec4 lookPixel(ivec2 fp,ivec2 p){
             lin+=lookFleck.rgb*step(.82,fleck)*wide;
         }
         if(!glow){
-            lin+=fragmentLamps(world,n)*lookLight.w*(lookBandB.z+lookBandB.w*at.albedo);
+            if(lookLampField.x<=0.0) lin+=fragmentLamps(world,n)*lookLight.w*(lookBandB.z+lookBandB.w*at.albedo);
             if(world.y<lookLampWarm.w){
-                vec3 lamps=vec3(0.0);
+                vec3 lamps=lookLampField.x>0.0 ? lookFieldLamps(world,n) : vec3(0.0);
                 for(int j=0;j<24;j++){
                     if(float(j)>=lookLampCool.w) break;
                     vec3 D=lookLamps[j].xyz-world;

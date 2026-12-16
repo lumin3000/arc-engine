@@ -225,6 +225,12 @@ typedef struct Splat_Look {
     // Point lights of the look (splat_set_look_lamps), added after the ramp with the gain `lamp`:
     // their two colours, and the height (world y) above which nothing is lit by them.
     float lamp_warm[3], lamp_cool[3], lamp_ceiling;
+    // The lamps of the light field (splat_set_lights) under the look. lamp_field_reach 0: added as
+    // they are without a look, in their own colours. Above 0: each is a point light of the look
+    // instead, at the height lamp_field_height (world y), reaching its radius times
+    // lamp_field_reach, warm, or cool where its colour is bluer than red, times its profile's
+    // gain, without flicker; it still lights only the cells the field lists it for.
+    float lamp_field_reach, lamp_field_height;
     // Drawings (splat_set_look_patterns) on the materials whose parameters name one: a drawing
     // lightens or darkens the surface colour by pattern_gain a step, at pattern_density texels a
     // world unit, fading out between pattern_lod_lo and pattern_lod_hi art pixels a world unit.

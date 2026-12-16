@@ -727,6 +727,7 @@ static sg_view look_water_texture;
 void splat_set_look(const Splat_Look *settings) {
     if (settings && (!post_enabled || !live_sun)) SPLAT_FATAL("[splat] a look needs splat_configure_post and splat_enable_sun\n");
     look_on = settings != NULL;
+    if (settings && !(settings->lamp_field_reach >= 0.0f)) SPLAT_FATAL("[splat] look lamp_field_reach %g: 0 or more expected\n", (double)settings->lamp_field_reach);
     if (settings) look = *settings;
 }
 void splat_set_look_ramps(const uint8_t *rgba, int ramps, int steps) {
@@ -2646,6 +2647,7 @@ void splat_render_offscreen(void) {
             rp.lookWellGlow=(Splat_Vec4){{k->well_glow[0],k->well_glow[1],k->well_glow[2],k->well_water}};
             rp.lookLampWarm=(Splat_Vec4){{k->lamp_warm[0],k->lamp_warm[1],k->lamp_warm[2],k->lamp_ceiling}};
             rp.lookLampCool=(Splat_Vec4){{k->lamp_cool[0],k->lamp_cool[1],k->lamp_cool[2],(float)look_lamp_count}};
+            rp.lookLampField=(Splat_Vec4){{k->lamp_field_reach,k->lamp_field_height,0,0}};
             memcpy(rp.lookLamps,look_lamps,sizeof look_lamps);
             rp.lookPattern=(Splat_Vec4){{k->pattern_gain,k->pattern_density,k->pattern_lod_lo,k->pattern_lod_hi}};
             rp.lookPattern2=(Splat_Vec4){{(float)look_pattern_side,0,0,0}};
