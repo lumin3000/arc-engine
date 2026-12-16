@@ -21,6 +21,9 @@ bool splat_user_surface(SplatLitPixel lit, inout vec3 col, out float sheen) { sh
 void splat_user_cover(SplatLitPixel lit, inout vec3 col) {}
 // Final grade of the lit colour. Returns false to take the engine's: the sky tint and the local lights.
 bool splat_user_grade(SplatLitPixel lit, float sheen, inout vec3 col) { return false; }
+// Under a look (Splat_Look): whether a lit surface of this material class, one that names no ramp,
+// is held to the ramp nearest its own colour.
+bool splat_user_look_nearest_ramp(float material) { return false; }
 @end
 
 // Art mesh vertex stage, for vertices tagged SPLAT_MESH_TAG_USER_FIRST..LAST. May change the

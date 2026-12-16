@@ -1096,6 +1096,29 @@ vec3 lookRampStep(int ramp,vec3 lin){
     }
     return best;
 }
+// how far step `k` of ramp `ramp` lies from an OKLab colour; 1e9 where the ramp has no such step
+float lookStepScore(vec3 at,int k,int ramp){
+    vec4 entry=texelFetch(sampler2D(u_ramps,u_smp),ivec2(k,ramp),0);
+    if(float(k)>=look.z || entry.a<.5) return 1e9;
+    vec3 d=at-lookLab(lookToLinear(entry.rgb));
+    return lookInk3.z*d.x*d.x+lookInk3.w*(d.y*d.y+d.z*d.z);
+}
+// The ramp that holds the step nearest a linear colour, among all the ramps; -1 without ramps.
+// The eight steps are written out rather than looped over: with a loop nested in the loop over
+// the ramps, Metal compiles the rest of this shader differently, and the picture without a look
+// moves by a palette step on a few dithered pixels.
+int lookNearestRamp(vec3 lin){
+    vec3 at=lookLab(lin);
+    int best=-1;
+    float nearest=1e9;
+    for(int r=0;r<64;r++){
+        if(float(r)>=look.y) break;
+        float score=min(min(min(lookStepScore(at,0,r),lookStepScore(at,1,r)),min(lookStepScore(at,2,r),lookStepScore(at,3,r))),
+                        min(min(lookStepScore(at,4,r),lookStepScore(at,5,r)),min(lookStepScore(at,6,r),lookStepScore(at,7,r))));
+        if(score<nearest){ nearest=score; best=r; }
+    }
+    return best;
+}
 float lookHash(vec2 p){
     vec3 t=fract(vec3(p.xyx)*vec3(.1031,.103,.0973));
     t+=dot(t,t.yzx+33.33);
@@ -1219,6 +1242,8 @@ vec4 lookInked(ivec2 fp,ivec2 p,out LookPoint at){
     if(irradiance>.5*(lookBandA.w+lookBandB.x)) level=lookBandB.x;
     level=max(level,lookBandB.y);
     vec3 albedo=lookToLinear(native.rgb)*max(.28,1.0+drawn*lookPattern.x*smoothstep(lookPattern.z,lookPattern.w,1.0/unit));
+    // a class the consumer names takes the ramp nearest its own colour, with no drawing and no slabs
+    if(ramp<0 && splat_user_look_nearest_ramp(surface.w)) ramp=lookNearestRamp(albedo);
     vec3 lin=albedo*level*mix(lookShade.rgb,lookLit.rgb,clamp(direct,0.0,1.0));
 
     float z=lookDepth(center);

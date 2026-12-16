@@ -103,6 +103,7 @@ the header used by these builds and has not received this local extension.
 | | | `splat_user_surface` | 替换受光后的表面颜色；返回 true 则不加引擎的表面颗粒 |
 | | | `splat_user_cover` | 表面颗粒之后的覆盖效果 |
 | | | `splat_user_grade` | 最终调色；返回 false 则用引擎的天色染色加局部灯光 |
+| | | `splat_user_look_nearest_ramp` | look 成像下，某个没有指名色带的材质类别是否按最近的色带取阶 |
 | `splat_user_artmesh_vs` | 网格顶点 | `splat_user_mesh_vertex` | 标签 248 到 254 的顶点：颜色、贴图坐标、材质类别、面光 |
 | `splat_user_artmesh_fs` | 网格片元 | `splat_user_mesh_texel` | 采样贴图的片元的颜色 |
 | `splat_user_artsurface_vs` | 表面顶点 | `splat_user_surface_material` | 某表面种类的材质类别 |
@@ -137,7 +138,7 @@ the header used by these builds and has not received this local extension.
 
 1. 受光量 = 常量 + 朝上分量 + 直射（经 `splat_user_sun_share`），就近取 `band[5]` 里的一档，再乘表面颜色和冷暖平衡。
 2. 描边：比后面的像素近出 `ink_depth` 以上的是外轮廓，和左、上邻居的法线夹角余弦低于 `ink_normal` 的是折线，各乘一个系数；`contact` 大于 0 时加接触压暗。
-3. 材质类别是 `SPLAT_MATERIAL_RAMP_FIRST + r` 的表面，取色带表第 r 行里最近的一阶（OKLab）。色带表由 `splat_set_look_ramps(rgba, ramps, steps)` 给，最多 64 行、每行最多 8 阶。其他类别保留第 1、2 步的结果。
+3. 材质类别是 `SPLAT_MATERIAL_RAMP_FIRST + r` 的表面，取色带表第 r 行里最近的一阶（OKLab）。色带表由 `splat_set_look_ramps(rgba, ramps, steps)` 给，最多 64 行、每行最多 8 阶。其他类别先问使用方的钩子 `splat_user_look_nearest_ramp(material)`（`splat_user_resolve` 块，引擎自带的实现返回 false）：返回 true 的，在全部色带里找与表面颜色（受光之前）最近的那一阶，用它所在的那条色带，再对受光、描边之后的颜色取这条色带里最近的一阶；这样的表面没有图案和板缝。返回 false 的保留第 1、2 步的结果。
 4. 之后再乘整体色调、加局部灯光、加低处雾和远处雾（有序抖动分档）。
 
 look 还可以带自己的光：`light_dir` 不全为 0 时直射光方向固定、强度不随时辰变（要求从上方来）；`skew` 按法线朝向加减受光量；`well_*` 描述井光，即沿一个方向每隔 `well_period` 一条直射光带，带外的直射光减弱、取色之后的色调偏向 `well_shade`。`splat_set_look_materials` 给每条色带四个字节的参数，第一个是地面板块的边长：非 0 的材质在取色之后画一美术像素宽的板缝、板与板的明度差和散点（`joint_dark`、`slab_vary`、`fleck`）。参数放在色带图的最后一列，所以色带最多 7 阶。
