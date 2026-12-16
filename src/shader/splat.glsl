@@ -1619,6 +1619,7 @@ layout(binding=0) uniform vs_artmesh_params {
     vec4 cam;
     vec4 dep;
     vec4 zr;
+    vec4 object; // x = write instance object codes into the colour alpha
     vec4 backdrop;
 };
 in vec3 position;
@@ -1662,7 +1663,7 @@ void main() {
 #ifdef ART_POST
     mesh_view_position = mat3(view) * world;
     mesh_material = material;
-    mesh_object = top.a;
+    mesh_object = object.x > .5 ? top.a : 1.0;
 #endif
     project_surface(world, mesh_depth);
 }
@@ -1765,6 +1766,8 @@ in vec4 material;
 #ifdef ART_POST
 out vec3 surface_view_position;
 flat out float surface_material;
+flat out float surface_tag;
+flat out vec3 surface_up;
 #endif
 out vec3 world;
 out vec3 c0;
@@ -1787,6 +1790,8 @@ void main() {
         c0=mat3(view)*vec3(n.x*model_pose.z-n.z*model_pose.w,n.y,n.x*model_pose.w+n.z*model_pose.z);
     }
     surface_material=splat_user_surface_material(info.x,material.a>.99 ? SPLAT_MATERIAL_EMISSIVE : (material.a*255.0>=3.0 ? round(material.a*255.0)-1.0 : SPLAT_MATERIAL_PLAIN));
+    surface_tag=material.a*255.0;
+    surface_up=mat3(view)*vec3(0,1,0);
 #endif
     project_surface(placed,surface_depth);
 }
@@ -1804,6 +1809,8 @@ void main() {
 #ifdef ART_POST
 in vec3 surface_view_position;
 flat in float surface_material;
+flat in float surface_tag;
+flat in vec3 surface_up;
 #endif
 layout(binding=0) uniform texture2D surface_atlas;
 layout(binding=0) uniform sampler surface_sampler;
@@ -1827,7 +1834,8 @@ void main() {
     frag_caster = caster_value(surface_depth, surface_material);
 }
 #else
-layout(binding=1) uniform fs_artsurface_params { vec4 surface_backdrop; };
+layout(binding=1) uniform fs_artsurface_params { vec4 surface_backdrop; vec4 object; };
+// object.x = write the object codes the consumer hook returns into the colour alpha
 layout(location=0) out vec4 frag_color;
 layout(location=1) out vec4 frag_depth;
 #ifdef ART_POST
@@ -1857,7 +1865,16 @@ void main() {
         col=ink.rgb*c1;
     }
     col=splat_user_surface_colour(kind,col);
-    frag_color=vec4(mix(col,surface_backdrop.rgb,surface_backdrop.a),1);
+    float object_alpha=1.;
+#ifdef ART_POST
+    if(object.x>.5){
+        vec3 face_normal=normalize(cross(dFdx(surface_view_position),dFdy(surface_view_position)));
+        if(face_normal.z<0.) face_normal=-face_normal;
+        float object_code=splat_user_surface_object(float(kind),surface_tag,face_normal,surface_up);
+        if(object_code>=0.) object_alpha=(128.+round(object_code))/255.;
+    }
+#endif
+    frag_color=vec4(mix(col,surface_backdrop.rgb,surface_backdrop.a),object_alpha);
     frag_depth=vec4(surface_depth,0,0,1);
 }
 #endif

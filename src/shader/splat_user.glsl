@@ -42,6 +42,13 @@ float splat_user_surface_material(float kind, float engineClass) { return engine
 
 // Art surface fragment stage: colour of a face of this surface kind; `col` is the base tone, or
 // the atlas ink of a cutout face.
+// splat_user_surface_object is the face's object code for look-inked outlines (engine_api.md):
+// 0..126, negative for none; it is only called when the consumer turned object codes on with
+// artsurface_object_codes. `materialTag` is the face's raw material byte (material.a * 255),
+// `viewNormal` the face normal in view space oriented towards the camera and `worldUp` the
+// world's up direction in view space, so dot(viewNormal, worldUp) is the world-space
+// up-facingness of the face. The hook may also read the stage inputs (world, info).
 @block splat_user_artsurface_fs
 vec3 splat_user_surface_colour(int kind, vec3 col) { return col; }
+float splat_user_surface_object(float kind, float materialTag, vec3 viewNormal, vec3 worldUp) { return -1.0; }
 @end

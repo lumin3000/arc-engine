@@ -20,5 +20,9 @@ void artsurface_destroy(ArtSurface *surface);
 bool artsurface_visible(void);
 size_t artsurface_bytes(void);
 void artsurface_draw(const Splat_Mat4 *view, Splat_Vec4 cam, Splat_Vec4 dep, Splat_Vec4 zr, Splat_Vec4 tint);
+// Whether the object codes the consumer's splat_user_surface_object hook returns are written into
+// the colour alpha of the post pipeline. Default off: every pixel keeps alpha 1, which the ink
+// pass reads as unassigned.
+void artsurface_object_codes(bool enabled);
 // The same geometry into a shadow map: caster depth only.
 void artsurface_cast(const Splat_Mat4 *view, Splat_Vec4 cam, Splat_Vec4 dep, Splat_Vec4 zr, bool dynamic, Splat_Vec4 bounds);

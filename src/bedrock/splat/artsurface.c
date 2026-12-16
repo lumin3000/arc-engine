@@ -17,6 +17,8 @@ struct ArtSurface {
 };
 static ArtSurface *surfaces;
 static size_t bytes;
+static bool object_codes;
+void artsurface_object_codes(bool enabled) { object_codes = enabled; }
 static sg_pipeline pipeline, cast_pipeline;
 static sg_shader shader;
 static void check(bool ok, const char *operation) {
@@ -150,7 +152,7 @@ static void draw(const Splat_Mat4 *v, Splat_Vec4 cam, Splat_Vec4 dep, Splat_Vec4
     }
 }
 void artsurface_draw(const Splat_Mat4 *v, Splat_Vec4 cam, Splat_Vec4 dep, Splat_Vec4 zr, Splat_Vec4 tint) {
-    const fs_artsurface_params_t colors={.surface_backdrop=tint};
+    const fs_artsurface_params_t colors={.surface_backdrop=tint,.object={{object_codes?1.0f:0.0f,0,0,0}}};
     draw(v,cam,dep,zr,&colors,false,cam);
 }
 void artsurface_cast(const Splat_Mat4 *v, Splat_Vec4 cam, Splat_Vec4 dep, Splat_Vec4 zr, bool dynamic, Splat_Vec4 bounds) {

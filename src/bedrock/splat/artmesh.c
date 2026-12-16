@@ -14,6 +14,8 @@ struct Artmesh_Batch {
 };
 static Artmesh_Batch *batches;
 static int visible_batches;
+static bool object_codes;
+void artmesh_object_codes(bool enabled) { object_codes = enabled; }
 static sg_shader shader;
 static sg_pipeline pipeline, cast_pipeline;
 static sg_image albedo;
@@ -137,7 +139,8 @@ bool artmesh_visible(void) { return visible_batches > 0 || artsurface_visible();
 void artmesh_draw(const Splat_Mat4 *view, Splat_Vec4 cam, Splat_Vec4 dep, Splat_Vec4 zr, Splat_Vec4 tint) {
     artsurface_draw(view,cam,dep,zr,tint);
     if (!visible_batches) return;
-    const vs_artmesh_params_t p = {.view = *view, .cam = cam, .dep = dep, .zr = zr, .backdrop = tint};
+    const vs_artmesh_params_t p = {.view = *view, .cam = cam, .dep = dep, .zr = zr, .backdrop = tint,
+        .object = {{object_codes ? 1.0f : 0.0f, 0, 0, 0}}};
     sg_apply_pipeline(pipeline);
     sg_apply_uniforms(UB_vs_artmesh_params, &SG_RANGE(p));
     for (Artmesh_Batch *b = batches; b; b = b->next) {
