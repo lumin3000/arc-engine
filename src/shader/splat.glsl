@@ -811,7 +811,7 @@ layout(binding=1) uniform fs_resolve_params {
     vec4 lookLit;   // rgb = balance of surfaces in the sun
     vec4 lookTint;  // rgb = tint of the whole picture
     vec4 lookHaze;  // rgb = colour of the distance haze, a = its amount
-    vec4 lookHaze2; // x, y = where it starts and how far it runs, in view heights behind the target; z = its steps
+    vec4 lookHaze2; // x, y = where it starts and how far it runs, in view heights behind the target; z = its steps; w = the least it runs, in world units
     vec4 lookLow;   // rgb = colour of the haze below a level, a = its largest amount
     vec4 lookLow2;  // x = the level (world y), y = steps a world unit below it, z = amount a step
     vec4 lookSkew;  // xyz = irradiance by where the normal points
@@ -1380,7 +1380,7 @@ vec4 lookPixel(ivec2 fp,ivec2 p){
         float below=max(0.0,lookLow2.x-world.y);
         lin=mix(lin,lookToLinear(lookLow.rgb),clamp(floor(lookLow2.y*below+threshold)*lookLow2.z,0.0,lookLow.a));
         float height=size.y*unit;
-        float behind=clamp((at.behind*reconstruct.z-lookHaze2.x*height)/max(lookHaze2.y*height,1e-4),0.0,1.0);
+        float behind=clamp((at.behind*reconstruct.z-lookHaze2.x*height)/max(max(lookHaze2.y*height,lookHaze2.w),1e-4),0.0,1.0);
         float steps=max(lookHaze2.z,1.0);
         lin=mix(lin,lookToLinear(lookHaze.rgb),lookHaze.a*floor(behind*steps+threshold)/steps);
     }
@@ -1667,6 +1667,34 @@ vec4 pack_surface(vec3 view_position,float depth){
 }
 @end
 
+// Cut-outs of the look: a surface nearer the eye than a point kept in view, inside an ellipse
+// around that point on the picture, is left out on a 4x4 ordered pattern anchored on the point.
+@block look_cutout
+layout(binding=2) uniform fs_cutout_params {
+    vec4 cutout_at[8];  // xyz = a point kept in view (rotated into view space), w = world height of its floor
+    vec4 cutout_shape;  // x = art pixels a world unit, y = the ellipse's half height (art pixels), z = its width over its height, w = how much nearer a surface must be
+    vec4 cutout_dither; // x = share left out in the middle, y = squared radius from which it falls to none at the rim, z = object code never cut, w = number of points
+    vec4 cutout_floor;  // x = nothing lower than this above a point's floor is cut
+};
+bool look_cut(vec3 at, float height, float code) {
+    int count=int(cutout_dither.w+.5);
+    if(count==0 || abs(code-cutout_dither.z)<.5) return false;
+    const float order[16]=float[16](0.,8.,2.,10.,12.,4.,14.,6.,3.,11.,1.,9.,15.,7.,13.,5.);
+    for(int i=0;i<8;i++){
+        if(i>=count) break;
+        vec4 o=cutout_at[i];
+        if(at.z<=o.z+cutout_shape.w || height<=o.w+cutout_floor.x) continue;
+        vec2 px=floor((at.xy-o.xy)*cutout_shape.x+.5);
+        vec2 d=px/vec2(cutout_shape.y*cutout_shape.z,cutout_shape.y);
+        float r=dot(d,d);
+        if(r>=1.0) continue;
+        vec2 q=mod(px,4.0);
+        float threshold=(order[int(q.x+.5)+int(q.y+.5)*4]+.5)/16.0;
+        if(threshold<cutout_dither.x*(1.0-smoothstep(cutout_dither.y,1.0,r))) return true;
+    }
+    return false;
+}
+@end
 @block vertex_artmesh
 layout(binding=0) uniform vs_artmesh_params {
     mat4 view;
@@ -1690,6 +1718,7 @@ in vec4 shade;
 out vec3 mesh_view_position;
 flat out float mesh_material;
 flat out float mesh_object;
+out float mesh_height;
 #endif
 out vec3 mesh_color;
 out vec3 mesh_uv;
@@ -1718,6 +1747,7 @@ void main() {
     mesh_view_position = mat3(view) * world;
     mesh_material = material;
     mesh_object = object.x > .5 ? top.a : 1.0;
+    mesh_height = world.y;
 #endif
     project_surface(world, mesh_depth);
 }
@@ -1735,6 +1765,7 @@ void main() {
 in vec3 mesh_view_position;
 flat in float mesh_material;
 flat in float mesh_object;
+in float mesh_height;
 #endif
 in vec3 mesh_color;
 in vec3 mesh_uv;
@@ -1753,10 +1784,12 @@ layout(location=1) out vec4 frag_depth;
 #ifdef ART_POST
 layout(location=2) out vec4 frag_geometry;
 layout(location=3) out vec4 frag_surface;
+@include_block look_cutout
 #endif
 @include_block splat_user_artmesh_fs
 void main() {
 #ifdef ART_POST
+    if(look_cut(mesh_view_position,mesh_height,mesh_object*255.0)) discard;
     frag_geometry=pack_surface(mesh_view_position,mesh_depth);
     frag_surface=vec4(frag_geometry.rg*2.0-1.0,2.0*mesh_depth-1.0,mesh_material);
 #endif
@@ -1895,10 +1928,12 @@ layout(location=1) out vec4 frag_depth;
 #ifdef ART_POST
 layout(location=2) out vec4 frag_geometry;
 layout(location=3) out vec4 frag_surface;
+@include_block look_cutout
 #endif
 @include_block splat_user_artsurface_fs
 void main() {
 #ifdef ART_POST
+    if(look_cut(surface_view_position,world.y,-1000.0)) discard;
     frag_geometry=pack_surface(surface_view_position,surface_depth);
     if(info.x==float(SPLAT_SURFACE_KIND_SMOOTH)){
         vec3 n=c0*inversesqrt(max(dot(c0,c0),1e-8));

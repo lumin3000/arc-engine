@@ -29,6 +29,9 @@ void artmesh_draw(const Splat_Mat4 *view, Splat_Vec4 cam, Splat_Vec4 dep,
 // Whether instance object codes (swatch[0] alpha) are written into the colour alpha of the post
 // pipeline. Default off: every pixel keeps alpha 1, which the ink pass reads as unassigned.
 void artmesh_object_codes(bool enabled);
+// The cut-outs of the look for the draws that follow (art meshes and art surfaces of the post
+// pipeline): the rows and vectors of fs_cutout_params in splat.glsl.
+void artmesh_cutouts(const float at[8][4], const float shape[4], const float dither[4], float floor);
 // The same geometry into a shadow map: caster depth only.
 void artmesh_cast(const Splat_Mat4 *view, Splat_Vec4 cam, Splat_Vec4 dep, Splat_Vec4 zr, bool dynamic, Splat_Vec4 bounds);
 

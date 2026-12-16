@@ -19,6 +19,8 @@ void artsurface_pose(ArtSurface *surface, float x, float z, float heading, bool 
 void artsurface_destroy(ArtSurface *surface);
 bool artsurface_visible(void);
 size_t artsurface_bytes(void);
+// The cut-outs of the look for the draws that follow: an fs_cutout_params of splat.glsl.
+void artsurface_cutouts(const void *params, size_t size);
 void artsurface_draw(const Splat_Mat4 *view, Splat_Vec4 cam, Splat_Vec4 dep, Splat_Vec4 zr, Splat_Vec4 tint);
 // Whether the object codes the consumer's splat_user_surface_object hook returns are written into
 // the colour alpha of the post pipeline. Default off: every pixel keeps alpha 1, which the ink

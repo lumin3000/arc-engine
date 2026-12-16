@@ -720,6 +720,8 @@ static sg_image look_ramp_image;
 static sg_view look_ramp_texture;
 static float look_lamps[SPLAT_LOOK_LAMPS][4];
 static int look_lamp_count;
+static float look_cutouts[SPLAT_LOOK_CUTOUTS][4];
+static int look_cutout_count;
 static uint8_t *look_patterns;
 static int look_pattern_side = 1, look_pattern_layers = 1;
 static sg_image look_water_image;
@@ -728,6 +730,9 @@ void splat_set_look(const Splat_Look *settings) {
     if (settings && (!post_enabled || !live_sun)) SPLAT_FATAL("[splat] a look needs splat_configure_post and splat_enable_sun\n");
     look_on = settings != NULL;
     if (settings && !(settings->lamp_field_reach >= 0.0f)) SPLAT_FATAL("[splat] look lamp_field_reach %g: 0 or more expected\n", (double)settings->lamp_field_reach);
+    if (settings && (!(settings->cutout_radius >= 0.0f) || (settings->cutout_radius > 0.0f && !(settings->cutout_aspect > 0.0f && settings->cutout_edge >= 0.0f && settings->cutout_edge < 1.0f))))
+        SPLAT_FATAL("[splat] look cutout: radius %g, aspect %g, edge %g: a radius of 0 or more, an aspect above 0 and an edge in 0..1 expected\n",
+            (double)settings->cutout_radius, (double)settings->cutout_aspect, (double)settings->cutout_edge);
     if (settings) look = *settings;
 }
 void splat_set_look_ramps(const uint8_t *rgba, int ramps, int steps) {
@@ -742,6 +747,11 @@ void splat_set_look_lamps(const float (*lamps)[4], int count) {
     if (count < 0 || count > SPLAT_LOOK_LAMPS || (count && !lamps)) SPLAT_FATAL("[splat] look lamps: 0..%d rows expected\n", SPLAT_LOOK_LAMPS);
     if (count) memcpy(look_lamps, lamps, sizeof(float[4]) * (size_t)count);
     look_lamp_count = count;
+}
+void splat_set_look_cutouts(const float (*points)[4], int count) {
+    if (count < 0 || count > SPLAT_LOOK_CUTOUTS || (count && !points)) SPLAT_FATAL("[splat] look cutouts: 0..%d rows expected\n", SPLAT_LOOK_CUTOUTS);
+    if (count) memcpy(look_cutouts, points, sizeof(float[4]) * (size_t)count);
+    look_cutout_count = count;
 }
 void splat_set_look_patterns(const uint8_t *r8, int side, int layers) {
     if (!r8 || side < 1 || side > 256 || layers < 1 || layers > 32) SPLAT_FATAL("[splat] look patterns: 1..32 drawings of at most 256 texels a side expected\n");
@@ -2317,6 +2327,19 @@ static void draw_splats(const Splat_Target *t, const Splat_Detail *detail, const
         .attachments = {.colors = {t->color_att, t->depth_att, t->normal_att,t->surface_att}, .depth_stencil = t->zbuf_att},
         .label = "splat-pass",
     });
+    if (!casting) {
+        // the points kept in view, rotated as the art stages rotate their positions
+        float at[SPLAT_LOOK_CUTOUTS][4] = {{0}};
+        const int count = look_on && look.cutout_radius > 0.0f ? look_cutout_count : 0;
+        for (int i = 0; i < count; i++) {
+            const float *q = look_cutouts[i];
+            for (int k = 0; k < 3; k++) at[i][k] = v->view[k] * q[0] + v->view[4 + k] * q[1] + v->view[8 + k] * q[2];
+            at[i][3] = q[3];
+        }
+        const float shape[4] = {(float)(v->art_h / (2.0 * v->ortho_half_h)), look.cutout_radius, look.cutout_aspect, look.cutout_margin};
+        const float dither[4] = {look.cutout_amount, look.cutout_edge, look.cutout_keep, (float)count};
+        artmesh_cutouts(at, shape, dither, look.cutout_floor);
+    }
     if (casting) artmesh_cast(&p.view, p.cam, p.dep, p.zr, dynamic_cast,bounds);
     else artmesh_draw(&p.view, p.cam, p.dep, p.zr, backdrop);
     if (effect_draw && !casting) effect_draw(v,p.cam,p.dep,p.zr);
@@ -2635,7 +2658,7 @@ void splat_render_offscreen(void) {
             rp.lookLit=(Splat_Vec4){{k->lit[0],k->lit[1],k->lit[2],0}};
             rp.lookTint=(Splat_Vec4){{k->tint[0],k->tint[1],k->tint[2],0}};
             rp.lookHaze=(Splat_Vec4){{k->haze[0],k->haze[1],k->haze[2],k->haze_amount}};
-            rp.lookHaze2=(Splat_Vec4){{k->haze_near,k->haze_far,k->haze_steps,0}};
+            rp.lookHaze2=(Splat_Vec4){{k->haze_near,k->haze_far,k->haze_steps,k->haze_far_min}};
             rp.lookLow=(Splat_Vec4){{k->low[0],k->low[1],k->low[2],k->low_amount}};
             rp.lookLow2=(Splat_Vec4){{k->low_level,k->low_slope,k->low_step,0}};
             rp.lookSkew=(Splat_Vec4){{k->skew[0],k->skew[1],k->skew[2],0}};

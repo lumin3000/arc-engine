@@ -198,6 +198,7 @@ typedef struct Splat_Look {
     float haze[3], haze_amount;       // distance haze, and its amount at full distance
     float haze_near, haze_far;        // where it starts and how far it runs, in view heights behind the target
     float haze_steps;                 // its ordered-dither steps
+    float haze_far_min;               // the least it runs, in world units: a close view keeps its depth of haze
     float low[3], low_amount;         // haze below a level, and its largest amount
     float low_level, low_slope, low_step; // the level (world y), steps a world unit below it, amount a step
     float light_dir[3];               // direction towards the direct light; all zero = the sun of the day
@@ -243,6 +244,15 @@ typedef struct Splat_Look {
     float ink_object_step, ink_object_pixels; // silhouette between two objects: world depth step, and its floor in art pixels of world size
     float figure_unit;                  // world units an art pixel below which a figure's silhouette takes figure colour
     float figure[3];                    // that colour, sRGB
+    // Cut-outs (splat_set_look_cutouts): art meshes and art surfaces nearer the eye than a point
+    // kept in view by more than cutout_margin world units, inside an ellipse around that point on
+    // the picture, are left out on a 4x4 ordered pattern so the point shows through. cutout_radius
+    // is the ellipse's half height in art pixels (0 = no cut-outs) and cutout_aspect its width over
+    // its height; cutout_amount is the share of pixels left out in its middle, falling to none at
+    // the rim from the squared radius cutout_edge (0..1) outwards. Nothing lower than cutout_floor
+    // above a point's floor is cut, nor an art mesh of the object code cutout_keep. Splats and the
+    // shadow maps take no part.
+    float cutout_radius, cutout_aspect, cutout_margin, cutout_amount, cutout_edge, cutout_floor, cutout_keep;
 } Splat_Look;
 void splat_set_look(const Splat_Look *look);  // NULL: no look, the picture is finished as before
 // The ramps of the look: `ramps` rows of `steps` RGBA8 colours, dark to light (alpha 0 = no such
@@ -268,6 +278,10 @@ void splat_set_look_water(const uint8_t *rg, int width, int height);
 void splat_set_look_patterns(const uint8_t *r8, int side, int layers);
 #define SPLAT_LOOK_LAMPS 24
 void splat_set_look_lamps(const float (*lamps)[4], int count);
+// The points the cut-outs of the look keep in view: count rows of x, y, z and the world height of
+// the floor under the point, at most SPLAT_LOOK_CUTOUTS. Copied now; render thread.
+#define SPLAT_LOOK_CUTOUTS 8
+void splat_set_look_cutouts(const float (*points)[4], int count);
 // A render-thread change to immutable caster geometry or its alpha mask.
 void splat_static_changed(void);
 void splat_enable_sun(const uint8_t ramp_indices[64][3]);

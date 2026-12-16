@@ -139,7 +139,7 @@ the header used by these builds and has not received this local extension.
 1. 受光量 = 常量 + 朝上分量 + 直射（经 `splat_user_sun_share`），就近取 `band[5]` 里的一档，再乘表面颜色和冷暖平衡。
 2. 描边：比后面的像素近出 `ink_depth` 以上的是外轮廓，和左、上邻居的法线夹角余弦低于 `ink_normal` 的是折线，各乘一个系数；`contact` 大于 0 时加接触压暗。
 3. 材质类别是 `SPLAT_MATERIAL_RAMP_FIRST + r` 的表面，取色带表第 r 行里最近的一阶（OKLab）。色带表由 `splat_set_look_ramps(rgba, ramps, steps)` 给，最多 64 行、每行最多 8 阶。其他类别先问使用方的钩子 `splat_user_look_nearest_ramp(material)`（`splat_user_resolve` 块，引擎自带的实现返回 false）：返回 true 的，在全部色带里找与表面颜色（受光之前）最近的那一阶，用它所在的那条色带，再对受光、描边之后的颜色取这条色带里最近的一阶；这样的表面没有图案和板缝。返回 false 的保留第 1、2 步的结果。
-4. 之后再乘整体色调、加局部灯光、加低处雾和远处雾（有序抖动分档）。
+4. 之后再乘整体色调、加局部灯光、加低处雾和远处雾（有序抖动分档）。远处雾从视深 `haze_start` 起，过渡距离是 max(`haze_far` × 视野高度, `haze_far_min`)；`haze_far_min` 为 0 时只按视野高度算。
 
 look 还可以带自己的光：`light_dir` 不全为 0 时直射光方向固定、强度不随时辰变（要求从上方来）；`skew` 按法线朝向加减受光量；`well_*` 描述井光，即沿一个方向每隔 `well_period` 一条直射光带，带外的直射光减弱、取色之后的色调偏向 `well_shade`。`splat_set_look_materials` 给每条色带四个字节的参数，第一个是地面板块的边长：非 0 的材质在取色之后画一美术像素宽的板缝、板与板的明度差和散点（`joint_dark`、`slab_vary`、`fleck`）。参数放在色带图的最后一列，所以色带最多 7 阶。
 
@@ -150,6 +150,8 @@ look 还可以带自己的光：`light_dir` 不全为 0 时直射光方向固定
 图案：`splat_set_look_patterns` 给一组方形灰度图（128 = 不变，每差 1 是亮或暗一阶），材质参数的第二、三个字节点名用哪一张和它的边长；图案在分档受光之前改表面颜色，按法线最正对的那个面铺（地面，或墙的长和高），缩小时淡出。图案和色带放在同一张图里（一个着色阶段的贴图位有限，无头后端只有 16 个）。
 
 物件：网格实例的顶色样本的 alpha 是物件编号（0..126，255 = 没有，画法同以前）。有编号的像素按物件描边：0 号从不描边；其余的，后面的像素远出 `ink_depth` 是外轮廓，后面是另一个物件且远出 `ink_object_step` 也是外轮廓，折线只在同一个物件内部画；126 号在放大到 `figure_unit` 以内时外轮廓直接取 `figure` 这个颜色。编号写在颜色缓冲的 alpha 里（128 + 编号）。编号只在 `artmesh_object_codes(true)` 之后才写出（默认不写，alpha 恒为 1，即全部没有编号）。表面（art surface）没有实例色样本，它的编号由使用方的钩子 `splat_user_surface_object(kind, materialTag, viewNormal, worldUp)`（`splat_user_artsurface_fs` 块）给出：返回 0..126 是编号，负值是没有；`materialTag` 是这个面原始的材质字节（material.a × 255），`viewNormal` 是朝向镜头摆正后的视空间法线，`worldUp` 是世界竖直方向在视空间里的指向，所以 dot(viewNormal, worldUp) 就是这个面在世界里的朝上程度。钩子在 `artsurface_object_codes(true)` 之后才被调用；两个开关都默认关，不开的使用方（和它们的测试台）逐像素不变。
+
+镂空：`splat_set_look_cutouts(points, count)` 每帧给最多 `SPLAT_LOOK_CUTOUTS`（8）个世界坐标点（渲染线程）。look 的 `cutout_radius` 大于 0 时，网格和表面上比某个点近出 `cutout_margin` 以上、落在以该点为中心的屏幕椭圆（半高 `cutout_radius` 个美术像素，半宽再乘 `cutout_aspect`）里的片元，按 4×4 Bayer 抖动丢弃：丢弃比例从椭圆内 `cutout_edge` 处的 `cutout_amount` 降到边缘的 0。离地不到 `cutout_floor` 的片元和物件编号等于 `cutout_keep` 的片元不丢。只作用于美术格那一遍的网格和表面，splat 和阴影图不参与；不设点或半径为 0 时逐像素不变。
 
 收尾：成像分成两半。前一半给出分档受光、描边、落在色带上的颜色；`lone_pixels` 打开时，四邻同色而自己不同的面像素并入四邻（为此每个这样的像素要把前一半再算四次）。后一半依次是井光色调、板缝、点光、雾，再加 `halo`（周围 12 个采样点上的发光体给的晕光）和 `scatter_*`（井光在一个高度以下的空气里的散射，沿视线取 12 个点）。
 

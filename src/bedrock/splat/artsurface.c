@@ -21,6 +21,11 @@ static bool object_codes;
 void artsurface_object_codes(bool enabled) { object_codes = enabled; }
 static sg_pipeline pipeline, cast_pipeline;
 static sg_shader shader;
+static fs_cutout_params_t cutouts;
+void artsurface_cutouts(const void *params, size_t size) {
+    if (size != sizeof cutouts) { LOG_ERROR("[artsurface] cut-out parameters of %zu bytes, %zu expected\n", size, sizeof cutouts); exit(1); }
+    memcpy(&cutouts, params, size);
+}
 static void check(bool ok, const char *operation) {
     if(!ok) { LOG_ERROR("[artsurface] %s failed\n",operation); exit(1); }
 }
@@ -141,6 +146,7 @@ static void draw(const Splat_Mat4 *v, Splat_Vec4 cam, Splat_Vec4 dep, Splat_Vec4
     params.model_pose.v[2]=1;
     sg_apply_uniforms(UB_vs_artsurface_params,&SG_RANGE(params));
     if(colors) sg_apply_uniforms(UB_fs_artsurface_params,&(sg_range){colors,sizeof *colors});
+    if(colors && splat_post_enabled()) sg_apply_uniforms(UB_fs_cutout_params,&SG_RANGE(cutouts));
     for(ArtSurface *s=surfaces;s;s=s->next) {
         if ((!colors && s->posed != dynamic) || !s->shown || !in_view(s,v,bounds,dep.v[2])) continue;
         if(memcmp(&params.model_pose,&s->pose,sizeof s->pose)){

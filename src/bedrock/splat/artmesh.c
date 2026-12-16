@@ -18,6 +18,14 @@ static bool object_codes;
 void artmesh_object_codes(bool enabled) { object_codes = enabled; }
 static sg_shader shader;
 static sg_pipeline pipeline, cast_pipeline;
+static fs_cutout_params_t cutouts;
+void artmesh_cutouts(const float at[8][4], const float shape[4], const float dither[4], float floor) {
+    memcpy(cutouts.cutout_at, at, sizeof cutouts.cutout_at);
+    memcpy(&cutouts.cutout_shape, shape, sizeof cutouts.cutout_shape);
+    memcpy(&cutouts.cutout_dither, dither, sizeof cutouts.cutout_dither);
+    cutouts.cutout_floor = (Splat_Vec4){{floor, 0, 0, 0}};
+    artsurface_cutouts(&cutouts, sizeof cutouts);
+}
 static sg_image albedo;
 static sg_view albedo_view;
 static sg_sampler albedo_sampler;
@@ -143,6 +151,7 @@ void artmesh_draw(const Splat_Mat4 *view, Splat_Vec4 cam, Splat_Vec4 dep, Splat_
         .object = {{object_codes ? 1.0f : 0.0f, 0, 0, 0}}};
     sg_apply_pipeline(pipeline);
     sg_apply_uniforms(UB_vs_artmesh_params, &SG_RANGE(p));
+    if (splat_post_enabled()) sg_apply_uniforms(UB_fs_cutout_params, &SG_RANGE(cutouts));
     for (Artmesh_Batch *b = batches; b; b = b->next) {
         if (!b->count) continue;
         sg_apply_bindings(&(sg_bindings){.vertex_buffers = {b->geometry, b->instances}, .views[VIEW_mesh_albedo]=albedo_view, .samplers[SMP_mesh_sampler]=albedo_sampler});
