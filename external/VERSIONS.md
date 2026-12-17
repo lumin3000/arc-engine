@@ -8,7 +8,7 @@ Snapshot date: 2026-12-11 (first recorded 2026-04-24, when the engine was extrac
 |---------|------|-----|
 | jtask | git submodule | `d956d54431dde9af2988113f5e712f685ce6a5c6` |
 | ltask | git submodule | `7c0123f71f9222a9e69831f74771ad1c1c2f0c8d` |
-| quickjs | git submodule | `e023c364bdd0c11f06aa0d953f207a97fa6ae9f0` |
+| quickjs | git submodule | `1f6db55f57c959aae7b54e18b51686d157e0f135` (QuickJS-NG 0.18.0) |
 | ozz-animation | git submodule | `6cbdc790123aa4731d82e255df187b3a8a808256` (0.16.0) |
 | cimgui | source in-tree | 1.92.6 snapshot |
 | sokol | source in-tree | Oct 2025 snapshot |
