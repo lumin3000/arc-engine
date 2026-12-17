@@ -16,6 +16,8 @@ typedef struct ArtSurface ArtSurface;
 void artsurface_atlas(const uint8_t *rgba, int size);
 ArtSurface *artsurface_create(const ArtSurfaceVertex *vertices, int count);
 void artsurface_pose(ArtSurface *surface, float x, float z, float heading, bool shown);
+// Translates the visible mesh and its shadow caster together.
+void artsurface_pose3(ArtSurface *surface, float x, float y, float z, float heading, bool shown);
 void artsurface_destroy(ArtSurface *surface);
 bool artsurface_visible(void);
 size_t artsurface_bytes(void);

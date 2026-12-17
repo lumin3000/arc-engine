@@ -80,7 +80,9 @@ void lamp_shade(vec3 pos, mat3 shape, vec3 normal) {
     if(any(lessThan(cell,ivec2(0))) || any(greaterThanEqual(cell,ivec2(lampFrame.xy)))) return;
     int width=textureSize(sampler2D(lamp_cells,lamp_smp),0).x;
     int header=1+cell.y*int(lampFrame.x)+cell.x;
-    vec2 span=texelFetch(sampler2D(lamp_cells,lamp_smp),ivec2(header%width,header/width),0).xy;
+    // The third component of the light span is the local floor elevation.
+    vec3 span=texelFetch(sampler2D(lamp_cells,lamp_smp),ivec2(header%width,header/width),0).xyz;
+    if(span.z>0.0 && pos.y<span.z-.04) return;
     if(span.y<0.5) return;
     vec3 n=normal;
     if(dot(n,n)<0.1) n=surface_normal(shape,vec3(view[0][2],view[1][2],view[2][2]));
@@ -93,7 +95,7 @@ void lamp_shade(vec3 pos, mat3 shape, vec3 normal) {
             int p=int(-lamp.w);
             profile=texelFetch(sampler2D(lamp_cells,lamp_smp),ivec2(p%width,p/width),0);
         }
-        vec3 delta=vec3(lamp.x,profile.y,lamp.y)-pos;
+        vec3 delta=vec3(lamp.x,profile.y+span.z,lamp.y)-pos;
         float distanceToLight=length(delta);
         float atten=max(0.0,1.0-distanceToLight/lamp.z);
         float direct=max(0.0,dot(n,delta/max(.001,distanceToLight)));
@@ -918,7 +920,8 @@ vec3 fragmentLamps(vec3 world,vec3 normal){
     if(any(lessThan(cell,ivec2(0))) || any(greaterThanEqual(cell,ivec2(lightRect.zw)))) return vec3(0);
     int width=textureSize(sampler2D(u_lamps,u_smp),0).x;
     int header=1+cell.y*int(lightRect.z)+cell.x;
-    vec2 span=texelFetch(sampler2D(u_lamps,u_smp),ivec2(header%width,header/width),0).xy;
+    vec3 span=texelFetch(sampler2D(u_lamps,u_smp),ivec2(header%width,header/width),0).xyz;
+    if(span.z>0.0 && world.y<span.z-.04) return vec3(0);
     vec3 energy=vec3(0);
     for(int i=0;i<int(span.y);i++){
         int id=int(span.x)+i;
@@ -928,7 +931,7 @@ vec3 fragmentLamps(vec3 world,vec3 normal){
             int p=int(-lamp.w);
             profile=texelFetch(sampler2D(u_lamps,u_smp),ivec2(p%width,p/width),0);
         }
-        vec3 delta=vec3(lamp.x,profile.y,lamp.y)-world;
+        vec3 delta=vec3(lamp.x,profile.y+span.z,lamp.y)-world;
         float dist=length(delta);
         float fade=max(0.0,1.0-dist/lamp.z);
         float flicker=profile.w*(1.0+profile.z*sin(5.0*(scene.z+dot(floor(lamp.xy),vec2(1.7,2.1)))));
@@ -1305,7 +1308,8 @@ vec3 lookFieldLamps(vec3 world,vec3 normal){
     if(any(lessThan(cell,ivec2(0))) || any(greaterThanEqual(cell,ivec2(lightRect.zw)))) return vec3(0);
     int width=textureSize(sampler2D(u_lamps,u_smp),0).x;
     int header=1+cell.y*int(lightRect.z)+cell.x;
-    vec2 span=texelFetch(sampler2D(u_lamps,u_smp),ivec2(header%width,header/width),0).xy;
+    vec3 span=texelFetch(sampler2D(u_lamps,u_smp),ivec2(header%width,header/width),0).xyz;
+    if(span.z>0.0 && world.y<span.z-.04) return vec3(0);
     vec3 energy=vec3(0);
     for(int i=0;i<int(span.y);i++){
         int id=int(span.x)+i;
@@ -1316,7 +1320,7 @@ vec3 lookFieldLamps(vec3 world,vec3 normal){
             vec4 profile=texelFetch(sampler2D(u_lamps,u_smp),ivec2(p%width,p/width),0);
             colour=profile.x; gain=profile.w;
         }
-        vec3 D=vec3(lamp.x,lookLampField.y,lamp.y)-world;
+        vec3 D=vec3(lamp.x,lookLampField.y+span.z,lamp.y)-world;
         float reach=lamp.z*lookLampField.x;
         if(dot(D,D)>=reach*reach) continue;
         float dist=length(D),strength=1.0-dist/reach;
@@ -1843,7 +1847,7 @@ void main() {
 @block vertex_artsurface
 @include_block splat_material
 @include_block splat_user_artsurface_vs
-layout(binding=0) uniform vs_artsurface_params { mat4 view; vec4 cam; vec4 dep; vec4 zr; vec4 model_pose; };
+layout(binding=0) uniform vs_artsurface_params { mat4 view; vec4 cam; vec4 dep; vec4 zr; vec4 model_pose; vec4 model_offset; };
 in vec3 position;
 in vec4 dark;
 in vec4 base;
@@ -1869,7 +1873,7 @@ void main() {
     c0=dark.rgb; c1=base.rgb; c2=light.rgb; c3=accent.rgb;
     info=material.rgb*255.0;
     vec2 p=model_pose.xy+vec2(position.x*model_pose.z-position.z*model_pose.w,position.x*model_pose.w+position.z*model_pose.z);
-    vec3 placed=vec3(p.x,position.y,p.y);
+    vec3 placed=vec3(p.x,position.y+model_offset.x,p.y);
 #ifdef ART_POST
     surface_view_position=mat3(view)*placed;
     if(info.x==float(SPLAT_SURFACE_KIND_SMOOTH)){

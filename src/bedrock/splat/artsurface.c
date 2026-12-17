@@ -12,6 +12,7 @@ struct ArtSurface {
     int count;
     float center[3], half[3];
     Splat_Vec4 pose;
+    float elevation;
     bool shown, posed;
     struct ArtSurface *next, *previous;
 };
@@ -105,12 +106,16 @@ ArtSurface *artsurface_create(const ArtSurfaceVertex *v, int n) {
     return s;
 }
 void artsurface_pose(ArtSurface *s, float x, float z, float heading, bool shown) {
+    artsurface_pose3(s,x,0,z,heading,shown);
+}
+void artsurface_pose3(ArtSurface *s, float x, float y, float z, float heading, bool shown) {
     if(!s) return;
     if (!s->posed) {
         s->posed = true;
         splat_static_changed();
     }
     s->pose=(Splat_Vec4){{x,z,cosf(heading),sinf(heading)}};
+    s->elevation=y;
     s->shown=shown;
 }
 void artsurface_destroy(ArtSurface *s) {
@@ -127,7 +132,7 @@ size_t artsurface_bytes(void) { return bytes; }
 static bool in_view(const ArtSurface *s, const Splat_Mat4 *v, Splat_Vec4 cam, float focal) {
     for(int axis=0;axis<2;axis++){
         const float *p=s->pose.v;
-        float center=cam.v[axis]+focal*(v->v[axis]*p[0]+v->v[8+axis]*p[1]), radius=1;
+        float center=cam.v[axis]+focal*(v->v[axis]*p[0]+v->v[8+axis]*p[1]+v->v[4+axis]*s->elevation), radius=1;
         const float coeff[]={v->v[axis]*p[2]+v->v[8+axis]*p[3],v->v[4+axis],
                              -v->v[axis]*p[3]+v->v[8+axis]*p[2]};
         for(int k=0;k<3;k++){
@@ -149,7 +154,8 @@ static void draw(const Splat_Mat4 *v, Splat_Vec4 cam, Splat_Vec4 dep, Splat_Vec4
     if(colors && splat_post_enabled()) sg_apply_uniforms(UB_fs_cutout_params,&SG_RANGE(cutouts));
     for(ArtSurface *s=surfaces;s;s=s->next) {
         if ((!colors && s->posed != dynamic) || !s->shown || !in_view(s,v,bounds,dep.v[2])) continue;
-        if(memcmp(&params.model_pose,&s->pose,sizeof s->pose)){
+        if(memcmp(&params.model_pose,&s->pose,sizeof s->pose) || params.model_offset.v[0]!=s->elevation){
+            params.model_offset.v[0]=s->elevation;
             params.model_pose=s->pose;
             sg_apply_uniforms(UB_vs_artsurface_params,&SG_RANGE(params));
         }
