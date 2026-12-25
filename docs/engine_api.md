@@ -155,6 +155,8 @@ look 还可以带自己的光：`light_dir` 不全为 0 时直射光方向固定
 
 收尾：成像分成两半。前一半给出分档受光、描边、落在色带上的颜色；`lone_pixels` 打开时，四邻同色而自己不同的面像素并入四邻（为此每个这样的像素要把前一半再算四次）。后一半依次是井光色调、板缝、点光、雾，再加 `halo`（周围 12 个采样点上的发光体给的晕光）和 `scatter_*`（井光在一个高度以下的空气里的散射，沿视线取 12 个点）。
 
+留用画面（2026-12-25）：设了 look 时只画美术格，2 倍采样格、半透明层和泛光都不画，采样格的贴图也不占显存。画面所依据的东西（视图、look、几何、实例、灯光、环境场）都没变时，`splat_render_offscreen` 不重画，`splat_composite` 直接用上一帧的成品。只有水面在动时，每秒 8 次重算水面所在的矩形。splat、artmesh、artsurface 的接口自己记录变化。使用方的 `splat_set_effect_draw` 画面在视野里动着的每一帧，要调 `splat_picture_changed()`。`splat_keep_picture(false)` 关掉留用，用来查漏掉的重画。look 下的遮挡块（`splat_set_occluders`）必须在 `splat_render_offscreen` 之前设好，否则报错退出。
+
 `Splat_Look` 的每个字段见 `src/bedrock/splat/splat.h`。不设 look 时，原来的成像逐像素不变。这条路径目前只在 macOS Metal 上看过图；HLSL 和 GLSL ES 能编译，没有实机验证。
 
 ## 测试项目 splat-neutral（2026-12-11）

@@ -284,6 +284,13 @@ void splat_set_look_lamps(const float (*lamps)[4], int count);
 void splat_set_look_cutouts(const float (*points)[4], int count);
 // A render-thread change to immutable caster geometry or its alpha mask.
 void splat_static_changed(void);
+// Under a look the finished picture is kept and laid on the screen again while nothing it is made
+// of has changed; a moving water surface redraws only its own part, eight times a second. The
+// splat, artmesh and artsurface calls notice changes themselves. A host whose effect draw
+// (splat_set_effect_draw) moves calls this in every frame in which the effect is in view.
+void splat_picture_changed(void);
+// Diagnostics: false draws every frame anew (default true).
+void splat_keep_picture(bool enabled);
 void splat_enable_sun(const uint8_t ramp_indices[64][3]);
 // Environment field: one RGBA8 texel a ground cell (1x1 world units, corner at the origin, rows
 // of z), sampled by splat_user.glsl as u_env. What a channel holds is the consumer's business.
@@ -305,7 +312,8 @@ void splat_render_offscreen(void);
 void splat_composite(Splat_Show show);
 Splat_Stats splat_stats(void);
 
-// Occluders for the next composite: things the host already drew (e.g. 2D characters). Each is
+// Occluders for the next composite: things the host already drew (e.g. 2D characters). Under a
+// look they must be set before splat_render_offscreen. Each is
 // SPLAT_OCCLUDER_FLOATS floats: a world box — ground rectangle x0, z0, x1, z1 extruded up to
 // height h — whose screen bounds are the area the drawing covers, and the world z of its foot
 // (at the rectangle's middle x), whose depth decides who is in front. At most

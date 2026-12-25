@@ -516,6 +516,7 @@ typedef struct {
 typedef struct {
     sg_buffer buf;
     bool live;
+    bool flames;             // holds splats that move with the clock
     uint32_t placed;
     Splat_Chunk_Range r;     // ranges within its own buffer
 } Splat_World_Chunk;
@@ -662,7 +663,16 @@ static struct {
     uint64_t generation;
     bool valid;
 } shadow_cache;
-void splat_static_changed(void) { static_generation++; }
+static uint64_t picture_generation; // counts changes of anything the picture is made of, the view and the clock apart
+static bool keep_picture = true;
+void splat_picture_changed(void) { picture_generation++; }
+void splat_keep_picture(bool enabled) { keep_picture = enabled; }
+void splat_static_changed(void) { static_generation++; picture_generation++; }
+static void picture_write(void *to, const void *from, size_t size) {
+    if (!memcmp(to, from, size)) return;
+    memcpy(to, from, size);
+    picture_generation++;
+}
 static sg_pipeline cast_pip, skin_cast_pip, clear_shadow_pip;
 #define CASTER_NONE 1.0e4f  // as in splat.glsl
 static sg_image env_image;
@@ -701,6 +711,7 @@ void splat_env_channel(int channel, const uint8_t *values, int w, int h) {
     size_t n = (size_t)w * (size_t)h;
     for (size_t i = 0; i < n; i++) env_field[i * 4 + channel] = values[i];
     env_dirty = true;
+    picture_generation++;
 }
 static Splat_Post post;
 typedef struct {
@@ -726,9 +737,14 @@ static uint8_t *look_patterns;
 static int look_pattern_side = 1, look_pattern_layers = 1;
 static sg_image look_water_image;
 static sg_view look_water_texture;
+// The shore map in blocks of WATER_BLOCK texels a side: whether water shows in the block or beside it.
+enum { WATER_BLOCK = 16 };
+static uint8_t *water_blocks;
+static int water_width, water_height;
 void splat_set_look(const Splat_Look *settings) {
     if (settings && (!post_enabled || !live_sun)) SPLAT_FATAL("[splat] a look needs splat_configure_post and splat_enable_sun\n");
     look_on = settings != NULL;
+    picture_generation++;
     if (settings && !(settings->lamp_field_reach >= 0.0f)) SPLAT_FATAL("[splat] look lamp_field_reach %g: 0 or more expected\n", (double)settings->lamp_field_reach);
     if (settings && (!(settings->cutout_radius >= 0.0f) || (settings->cutout_radius > 0.0f && !(settings->cutout_aspect > 0.0f && settings->cutout_edge >= 0.0f && settings->cutout_edge < 1.0f))))
         SPLAT_FATAL("[splat] look cutout: radius %g, aspect %g, edge %g: a radius of 0 or more, an aspect above 0 and an edge in 0..1 expected\n",
@@ -742,16 +758,18 @@ void splat_set_look_ramps(const uint8_t *rgba, int ramps, int steps) {
     for (int r = 0; r < ramps; r++) memcpy(look_ramp_px + r * SPLAT_LOOK_STEPS * 4, rgba + r * steps * 4, (size_t)steps * 4);
     look_ramps = ramps; look_steps = steps;
     look_ramps_dirty = true;
+    picture_generation++;
 }
 void splat_set_look_lamps(const float (*lamps)[4], int count) {
     if (count < 0 || count > SPLAT_LOOK_LAMPS || (count && !lamps)) SPLAT_FATAL("[splat] look lamps: 0..%d rows expected\n", SPLAT_LOOK_LAMPS);
     if (count) memcpy(look_lamps, lamps, sizeof(float[4]) * (size_t)count);
     look_lamp_count = count;
+    picture_generation++;
 }
 void splat_set_look_cutouts(const float (*points)[4], int count) {
     if (count < 0 || count > SPLAT_LOOK_CUTOUTS || (count && !points)) SPLAT_FATAL("[splat] look cutouts: 0..%d rows expected\n", SPLAT_LOOK_CUTOUTS);
-    if (count) memcpy(look_cutouts, points, sizeof(float[4]) * (size_t)count);
-    look_cutout_count = count;
+    if (count) picture_write(look_cutouts, points, sizeof(float[4]) * (size_t)count);
+    picture_write(&look_cutout_count, &count, sizeof count);
 }
 void splat_set_look_patterns(const uint8_t *r8, int side, int layers) {
     if (!r8 || side < 1 || side > 256 || layers < 1 || layers > 32) SPLAT_FATAL("[splat] look patterns: 1..32 drawings of at most 256 texels a side expected\n");
@@ -763,6 +781,7 @@ void splat_set_look_patterns(const uint8_t *r8, int side, int layers) {
     look_pattern_side = side;
     look_pattern_layers = layers;
     look_ramps_dirty = true;
+    picture_generation++;
 }
 // The ramps and the drawings share one image (a stage has few texture slots): the ramp rows on top,
 // SPLAT_LOOK_RAMPS of them, the drawings below, one square after the other, in the red channel.
@@ -796,12 +815,27 @@ void splat_set_look_water(const uint8_t *rg, int width, int height) {
     });
     look_water_texture = sg_make_view(&(sg_view_desc){.texture = {.image = look_water_image}});
     if (sg_query_image_state(look_water_image) != SG_RESOURCESTATE_VALID) SPLAT_FATAL("[splat] look water: upload failed\n");
+    const int across = (width + WATER_BLOCK - 1) / WATER_BLOCK, down = (height + WATER_BLOCK - 1) / WATER_BLOCK;
+    free(water_blocks);
+    water_blocks = calloc((size_t)across * down, 1);
+    if (!water_blocks) SPLAT_FATAL("[splat] look water: out of memory\n");
+    for (int y = 0; y < height; y++)
+        for (int x = 0; x < width; x++) {
+            const uint8_t *t = rg + ((size_t)y * width + x) * 2;
+            if (!t[0] || t[1] > 127) continue; // the shore itself, or no water
+            const int bx = x / WATER_BLOCK, by = y / WATER_BLOCK;
+            for (int v = by - 1; v <= by + 1; v++)
+                for (int u = bx - 1; u <= bx + 1; u++) if (u >= 0 && v >= 0 && u < across && v < down) water_blocks[v * across + u] = 1;
+        }
+    water_width = width; water_height = height;
+    picture_generation++;
 }
 void splat_set_look_materials(const uint8_t *params, int ramps) {
     if (!params || ramps != look_ramps || look_steps >= SPLAT_LOOK_STEPS)
         SPLAT_FATAL("[splat] look materials: one row for each of the %d ramps, of at most %d steps\n", look_ramps, SPLAT_LOOK_STEPS - 1);
     for (int r = 0; r < ramps; r++) memcpy(look_ramp_px + (r * SPLAT_LOOK_STEPS + SPLAT_LOOK_STEPS - 1) * 4, params + r * 4, 4);
     look_ramps_dirty = true;
+    picture_generation++;
 }
 
 void splat_configure_post(Splat_Post settings) {
@@ -905,7 +939,7 @@ static void ensure_targets(int aw, int ah) {
         }
         *layer = (Splat_Layer){0};
     }
-    target_make(&S.samples, aw * 2, ah * 2, "splat-samples");
+    target_destroy(&S.samples); // made when a frame draws it
     target_make(&S.native, aw, ah, "splat-native");
     if (S.art_w) {
         sg_destroy_view(S.art_att);
@@ -958,6 +992,7 @@ void splat_set_lights(const float *data, int side) {
     S.lamp_tex = sg_make_view(&(sg_view_desc){.texture.image = S.lamp_img});
     S.lamp_x = (int)data[0]; S.lamp_z = (int)data[1];
     S.lamp_w = (int)data[2]; S.lamp_h = (int)data[3];
+    picture_generation++;
 }
 
 // ---------------------------------------------------------------------------
@@ -1740,6 +1775,7 @@ void splat_chunks_upload(Splat_Chunks *ch, const float V[16], const uint32_t *pa
 struct Splat_Chunk_Baked {
     float *all;
     size_t bytes;
+    bool flames;
     uint32_t placed;
     Splat_Chunk_Range r;
 };
@@ -1751,6 +1787,7 @@ Splat_Chunk_Baked *splat_chunk_bake(float *rows, uint32_t n, const float V[16]) 
         free(rows);
         return B;
     }
+    for (uint32_t i = 0; i < n && !B->flames; i++) B->flames = rows[(size_t)i * SPLAT_FLOATS + 11] < 0;
     const float cell0 = s_lod_cell0;
     float *lev[SPLAT_LOD_LEVELS];
     uint32_t lev_n[SPLAT_LOD_LEVELS], total = n;
@@ -1826,6 +1863,7 @@ void splat_world_set_chunk(int cx, int cz, Splat_Chunk_Baked *B) {
         });
         w->r = B->r;
         w->placed = B->placed;
+        w->flames = B->flames;
         w->live = true;
         S.count += B->placed;
         S.soft_total += w->r.soft[0];
@@ -1886,6 +1924,7 @@ void splat_skin_set_model(int model, const Splat_Cloud *c) {
     sg_destroy_buffer(m->buf);
     m->buf = skin_model_buffer(c);
     m->count = c->count;
+    picture_generation++;
 }
 
 int splat_skin_add_instance(int model) {
@@ -1898,13 +1937,14 @@ int splat_skin_add_instance(int model) {
     }
     S.inst_model[S.inst_n] = model;
     memset(S.inst_tint[S.inst_n], 0, sizeof(S.inst_tint[0]));
+    picture_generation++;
     return S.inst_n++;
 }
 
 void splat_skin_set_instance_model(int instance, int model) {
     if (instance < 0 || instance >= S.inst_n) SPLAT_FATAL("[splat] bad skinned instance %d\n", instance);
     if (model < 0 || model >= S.model_n) SPLAT_FATAL("[splat] bad skinned model %d\n", model);
-    S.inst_model[instance] = model;
+    picture_write(&S.inst_model[instance], &model, sizeof model);
 }
 
 void splat_skin_set_bones(int instance, const float *bones, int bone_n) {
@@ -1913,24 +1953,20 @@ void splat_skin_set_bones(int instance, const float *bones, int bone_n) {
     float *row = S.bone_data + (size_t)instance * SPLAT_MAX_BONES * 12;
     for (int b = 0; b < bone_n; b++) {
         const float *m = bones + b * 12;
-        float *t = row + b * 12;  // three texels: [r00 r01 r02 tx] [r10 r11 r12 ty] [r20 r21 r22 tz]
-        t[0] = m[0]; t[1] = m[1]; t[2] = m[2]; t[3] = m[9];
-        t[4] = m[3]; t[5] = m[4]; t[6] = m[5]; t[7] = m[10];
-        t[8] = m[6]; t[9] = m[7]; t[10] = m[8]; t[11] = m[11];
+        // three texels: [r00 r01 r02 tx] [r10 r11 r12 ty] [r20 r21 r22 tz]
+        const float t[12] = {m[0], m[1], m[2], m[9], m[3], m[4], m[5], m[10], m[6], m[7], m[8], m[11]};
+        picture_write(row + b * 12, t, sizeof t);
     }
 }
 
 void splat_skin_set_bounds(int instance, const float center[3], float radius) {
     if (instance < 0 || instance >= S.inst_n) SPLAT_FATAL("[splat] bad skinned instance %d\n", instance);
-    S.inst_bounds[instance][0] = center[0];
-    S.inst_bounds[instance][1] = center[1];
-    S.inst_bounds[instance][2] = center[2];
-    S.inst_bounds[instance][3] = radius;
+    picture_write(S.inst_bounds[instance], (float[4]){center[0], center[1], center[2], radius}, sizeof S.inst_bounds[0]);
 }
 
 void splat_skin_set_tint(int instance, const float rgba[4]) {
     if (instance < 0 || instance >= S.inst_n) SPLAT_FATAL("[splat] bad skinned instance %d\n", instance);
-    memcpy(S.inst_tint[instance], rgba, sizeof(S.inst_tint[0]));
+    picture_write(S.inst_tint[instance], rgba, sizeof(S.inst_tint[0]));
 }
 
 void splat_bones_place(float *out, const float *frame, int bone_n, float yaw, const float pos[3]) {
@@ -1957,6 +1993,7 @@ void splat_set_palette(const uint32_t *pal, int n) {
         S.pal[i][3] = 1.0f;
     }
     S.pal_n = n;
+    picture_generation++;
 }
 
 void splat_set_view(const Splat_View *v) {
@@ -1979,6 +2016,7 @@ int splat_palette_add(const uint32_t *pal, int n, float dither) {
     S.own_opt[k][0] = (float)n;
     S.own_opt[k][1] = dither;
     S.own_dirty = true;
+    picture_generation++;
     return k;
 }
 
@@ -1986,12 +2024,14 @@ void splat_skin_set_model_physical_pixels(int model) {
     if (model < 0 || model >= S.model_n || !S.models[model].rows || !S.models[model].own)
         SPLAT_FATAL("[splat] physical pixels require a blended model with its own palette\n");
     S.models[model].physical_pixels = true;
+    picture_generation++;
 }
 
 void splat_skin_set_model_palette(int model, int palette) {
     if (model < 0 || model >= S.model_n) SPLAT_FATAL("[splat] bad skinned model %d\n", model);
     if (palette < 0 || palette > S.own_n) SPLAT_FATAL("[splat] bad own palette %d\n", palette);
     S.models[model].own = palette;
+    picture_generation++;
 }
 
 void splat_skin_set_model_blended(int model, const Splat_Cloud *c) {
@@ -2003,6 +2043,7 @@ void splat_skin_set_model_blended(int model, const Splat_Cloud *c) {
     m->rows = malloc(bytes);
     if (!m->rows) SPLAT_FATAL("[splat] out of memory for blended model %d\n", model);
     memcpy(m->rows, c->data, bytes);
+    picture_generation++;
 }
 
 void splat_skin_set_model_lead(int model, float lead) {
@@ -2010,6 +2051,7 @@ void splat_skin_set_model_lead(int model, float lead) {
     if (!S.models[model].rows) SPLAT_FATAL("[splat] skinned model %d is not blended: it has no depth lead\n", model);
     if (!(lead >= 0.0f)) SPLAT_FATAL("[splat] depth lead %g\n", (double)lead);
     S.models[model].lead = lead;
+    picture_generation++;
 }
 
 static double wall_ms(void) {
@@ -2271,6 +2313,10 @@ typedef struct {
     int x0,y0,x1,y1;
 } CasterStrip;
 
+// The look reads the art grid alone: neither the 2x samples, the translucent layer nor the bloom.
+// Occluders are cut out of the composite by the depth of the samples, so they bring those back.
+static bool look_only(void) { return post_enabled && look_on && live_sun && !S.occ_n; }
+
 static void draw_splats(const Splat_Target *t, const Splat_Detail *detail, const Splat_View *v, const CasterStrip *strip) {
     const bool static_cast = t == &static_shadow, dynamic_cast = t == &dynamic_shadow;
     const bool casting = static_cast || dynamic_cast;
@@ -2449,7 +2495,7 @@ static void draw_splats(const Splat_Target *t, const Splat_Detail *detail, const
         }
     }
     if (!casting) sg_end_pass();
-    if (S.range_count) {
+    if (S.range_count && !look_only()) {
         p.zr.v[2] = p.zr.v[3] = 0;
         fp.mode = (Splat_Vec4){{0,0,0,v->footprint}};
         fp.tint = (Splat_Vec4){{0}};
@@ -2590,8 +2636,74 @@ static void render_sun(fs_resolve_params_t *p){
     memcpy(p->ramps,material_ramps,sizeof material_ramps);
 }
 
+static struct {
+    bool valid;
+    uint64_t generation;
+    Splat_View view;     // lamp_seconds 0
+    float beat;          // the clock in steps of the water, an eighth of a second
+    fs_resolve_params_t resolve;
+} kept;
+
+// The part of the art grid (x0, y0, x1, y1, y up) in which water may show; false = none.
+static bool water_rect(int rect[4]) {
+    if (look.water_ramp < 0) return false;
+    const Splat_View *v = &S.view;
+    const float *m = v->view, f = S.art_h / (2 * v->ortho_half_h), det = m[0] * m[9] - m[8] * m[1];
+    rect[0] = rect[1] = 0; rect[2] = S.art_w; rect[3] = S.art_h;
+    if (!water_blocks || fabsf(det) < 1e-4f) return true;
+    // the view's corners on the sea, in blocks of the shore map
+    const float bx = look.water_size / water_width * WATER_BLOCK, bz = look.water_size / water_height * WATER_BLOCK;
+    float lo[2] = {1e30f, 1e30f}, hi[2] = {-1e30f, -1e30f};
+    for (int i = 0; i < 4; i++) {
+        const float a = ((i & 1) - .5f) * S.art_w / f - m[12] - m[4] * look.sea_level, b = ((i >> 1) - .5f) * S.art_h / f - m[13] - m[5] * look.sea_level;
+        const float at[2] = {((a * m[9] - b * m[8]) / det - look.water_x0) / bx, ((b * m[0] - a * m[1]) / det - look.water_z0) / bz};
+        for (int k = 0; k < 2; k++) { lo[k] = fminf(lo[k], at[k]); hi[k] = fmaxf(hi[k], at[k]); }
+    }
+    // the sea runs on past the map's edge
+    if (lo[0] < 0 || lo[1] < 0 || hi[0] * WATER_BLOCK > water_width || hi[1] * WATER_BLOCK > water_height) return true;
+    const int across = (water_width + WATER_BLOCK - 1) / WATER_BLOCK, down = (water_height + WATER_BLOCK - 1) / WATER_BLOCK;
+    float x0 = 1e30f, y0 = 1e30f, x1 = -1e30f, y1 = -1e30f;
+    for (int z = (int)lo[1]; z <= (int)hi[1] && z < down; z++)
+        for (int x = (int)lo[0]; x <= (int)hi[0] && x < across; x++) {
+            if (!water_blocks[z * across + x]) continue;
+            for (int i = 0; i < 4; i++) {
+                const float wx = look.water_x0 + (x + (i & 1)) * bx, wz = look.water_z0 + (z + (i >> 1)) * bz;
+                const float px = f * (m[0] * wx + m[4] * look.sea_level + m[8] * wz + m[12]) + S.art_w * .5f;
+                const float py = f * (m[1] * wx + m[5] * look.sea_level + m[9] * wz + m[13]) + S.art_h * .5f;
+                x0 = fminf(x0, px); x1 = fmaxf(x1, px); y0 = fminf(y0, py); y1 = fmaxf(y1, py);
+            }
+        }
+    // a pixel beside the water reads its neighbours
+    rect[0] = (int)fmaxf(0, floorf(x0) - 2); rect[1] = (int)fmaxf(0, floorf(y0) - 2);
+    rect[2] = (int)fminf(S.art_w, ceilf(x1) + 2); rect[3] = (int)fminf(S.art_h, ceilf(y1) + 2);
+    return rect[0] < rect[2] && rect[1] < rect[3];
+}
+
+// Whether something other than the water moves with the clock: flames among the static splats, or
+// flickering lamps where the look lights with them.
+static bool clock_moves_geometry(void) {
+    if (S.count && !S.world) return true;
+    for (int c = 0; S.world && c < S.world_nx * S.world_nz; c++) if (S.world[c].live && S.world[c].flames) return true;
+    return look.lamp != 0 && look.lamp_field_reach <= 0 && S.lamp_w > 0;
+}
+
+static void resolve_picture(const fs_resolve_params_t *rp, const int part[4]);
+
 void splat_render_offscreen(void) {
     if (!S.ready || !S.have_view) return;
+    Splat_View view_now = S.view;
+    const float beat = floorf(S.view.lamp_seconds * 8);
+    view_now.lamp_seconds = 0;
+    if (keep_picture && kept.valid && look_only() && kept.generation == picture_generation && !memcmp(&kept.view, &view_now, sizeof view_now)) {
+        int part[4];
+        if (beat != kept.beat && water_rect(part)) {
+            kept.resolve.scene.v[2] = S.view.lamp_seconds;
+            resolve_picture(&kept.resolve, part);
+        }
+        kept.beat = beat;
+        return;
+    }
+    kept.valid = false;
     if (S.view.disable_sun_shadows && static_shadow.w) {
         caster_destroy(&static_shadow);
         caster_destroy(&dynamic_shadow);
@@ -2613,7 +2725,10 @@ void splat_render_offscreen(void) {
         look_image_upload();
         look_ramps_dirty = false;
     }
-    blended_prepare(&S.samples);
+    const bool art_only = look_only();
+    if (art_only) target_destroy(&S.samples);
+    else if (!S.samples.w) target_make(&S.samples, S.art_w * 2, S.art_h * 2, "splat-samples");
+    blended_prepare(art_only ? &S.native : &S.samples);
     if (!live_sun) prepare_detail_regions();
     if (live_sun && env_dirty && env_field && env_image.id) {
         sg_update_image(env_image, &(sg_image_data){.mip_levels[0] = {env_field, (size_t)env_width * (size_t)env_height * 4}});
@@ -2622,17 +2737,17 @@ void splat_render_offscreen(void) {
     fs_resolve_params_t rp={0};
     if(live_sun) render_sun(&rp);
     for (int k = 0; k < S.detail_n; k++) draw_splats(&S.details[k].target, &S.details[k], &S.view,NULL);
-    draw_splats(&S.samples, NULL, &S.view,NULL);
+    if (art_only) S.layers[0].drawn = S.layers[1].drawn = 0, S.pass_lod[0] = 0, S.pass_splats[0] = S.pass_skinned[0] = 0;
+    else draw_splats(&S.samples, NULL, &S.view,NULL);
     draw_splats(&S.native, NULL, &S.view,NULL);
 
     const float flip = sg_query_features().origin_top_left ? 1.0f : 0.0f;
     memcpy(rp.pal, S.pal, sizeof(float) * 4 * (size_t)S.pal_n);
     rp.opts = (Splat_Vec4){{(float)S.pal_n, S.view.dither, flip, S.view.outline}};
-    rp.size = (Splat_Vec4){{(float)S.art_w, (float)S.art_h, (float)S.samples.w, (float)S.samples.h}};
+    rp.size = (Splat_Vec4){{(float)S.art_w, (float)S.art_h, (float)S.art_w * 2, (float)S.art_h * 2}};
     rp.phase = (Splat_Vec4){{(float)S.view.phase_x, (float)S.view.phase_y,
                              S.view.outline_step / (2.0f * S.view.radius), S.view.transparent ? 1.0f : 0.0f}};
     for (int k = 1; k <= S.own_n; k++) rp.own[k] = (Splat_Vec4){{S.own_opt[k][0], S.own_opt[k][1], 0, 0}};
-    vs_quad_params_t qp = {.quad = {{flip, 0, 0, 0}}};
     if (post_enabled) {
         float art_world=2.0f*S.view.ortho_half_h/S.art_h;
         float fade=fminf(1.0f,.045f/art_world);
@@ -2684,24 +2799,39 @@ void splat_render_offscreen(void) {
         }
         rp.opts.v[1]*=post.dither;
         for (int k=1;k<=S.own_n;k++) rp.own[k].v[1]*=post.dither;
-        if (post.bloom>0) {
+        if (post.bloom>0 && !art_only) {
+            const vs_quad_params_t qp = {.quad = {{flip, 0, 0, 0}}};
             // Bloom blocks follow the same world lattice as the dither pattern, in storage rows.
             const int lattice[2]={S.view.phase_x&3, (flip>0 ? -(S.art_h+S.view.phase_y) : S.view.phase_y)&3};
             rp.bloom_grid=(Splat_Vec4){{(float)lattice[0],(float)lattice[1],0,0}};
             blur_highlights(&qp,lattice);
         }
     }
+    resolve_picture(&rp, NULL);
+    if (!art_only || clock_moves_geometry()) return;
+    kept.valid = true;
+    kept.generation = picture_generation;
+    kept.view = view_now;
+    kept.beat = beat;
+    kept.resolve = rp;
+}
+
+// Lights the art grid into the picture; part (x0, y0, x1, y1, y up) leaves the rest as it was.
+static void resolve_picture(const fs_resolve_params_t *params, const int part[4]) {
+    fs_resolve_params_t rp = *params;
+    const vs_quad_params_t qp = {.quad = {{sg_query_features().origin_top_left ? 1.0f : 0.0f, 0, 0, 0}}};
     sg_begin_pass(&(sg_pass){
-        .action = {.colors[0] = {.load_action = SG_LOADACTION_DONTCARE}},
+        .action = {.colors[0] = {.load_action = part ? SG_LOADACTION_LOAD : SG_LOADACTION_DONTCARE}},
         .attachments = {.colors[0] = S.art_att},
         .label = "splat-resolve-pass",
     });
+    if (part) sg_apply_scissor_rect(part[0], part[1], part[2] - part[0], part[3] - part[1], false);
     const Splat_Layer *layer = &S.layers[1];
     sg_apply_pipeline(layer->drawn ? S.layer_resolve : S.resolve_pip);
     sg_bindings resolve_bindings = {
         .views = {
-            [VIEW_u_scene] = S.samples.color_tex,
-            [VIEW_u_depth] = S.samples.depth_tex,
+            [VIEW_u_scene] = S.samples.w ? S.samples.color_tex : S.native.color_tex,
+            [VIEW_u_depth] = S.samples.w ? S.samples.depth_tex : S.native.depth_tex,
             [VIEW_u_native] = S.native.color_tex,
             [VIEW_u_pal] = S.own_tex,
             [VIEW_u_geometry] = S.native.normal_tex,
@@ -2760,6 +2890,7 @@ void splat_composite(Splat_Show show) {
     if (show == SPLAT_SHOW_NATIVE || raw) {
         tex = S.native.color_tex;
     } else if (show == SPLAT_SHOW_SAMPLES) {
+        if (!S.samples.w || look_only()) SPLAT_FATAL("[splat] a look draws no samples to show\n");
         tex = S.samples.color_tex;
         tw = S.samples.w;
         th = S.samples.h;
@@ -2778,6 +2909,7 @@ void splat_composite(Splat_Show show) {
     // readback must copy that RGB once, including pixels of zero accumulated opacity.
     bp.blit_opts.v[0] = (raw || show==SPLAT_SHOW_SAMPLES) ? 1.0f : 0.0f;
     if (show == SPLAT_SHOW_ART && S.occ_n) {
+        if (!S.samples.w || kept.valid) SPLAT_FATAL("[splat] occluders under a look must be set before splat_render_offscreen\n");
         const Splat_View *v = &S.view;
         const double f = (double)S.art_h / 2.0 / (double)v->ortho_half_h;  // art px per world unit
         const double cx = f * (double)v->view[12] + S.art_w / 2.0, cy = f * (double)v->view[13] + S.art_h / 2.0;
@@ -2846,7 +2978,7 @@ void splat_composite(Splat_Show show) {
     }
     sg_apply_pipeline(S.blit_pip);
     sg_apply_bindings(&(sg_bindings){
-        .views = {[VIEW_blit_tex] = tex, [VIEW_blit_depth] = S.samples.depth_tex},
+        .views = {[VIEW_blit_tex] = tex, [VIEW_blit_depth] = S.samples.w ? S.samples.depth_tex : S.native.depth_tex},
         .samplers = {[SMP_blit_smp] = S.nearest, [SMP_blit_dsmp] = S.nearest},
     });
     sg_apply_uniforms(UB_vs_quad_params, &SG_RANGE(qp));
@@ -2901,7 +3033,7 @@ Splat_Stats splat_stats(void) {
     if (S.lod_splats[0] == 0) st.static_bytes = (uint64_t)S.count * SPLAT_FLOATS * 4;  // one buffer, no levels
     for (int m = 0; m < S.model_n; m++) st.skin_bytes += (uint64_t)S.models[m].count * SPLAT_FLOATS * 4;
     // a target is two RGBA8 images and a depth buffer (4 bytes a pixel each): the 2x sample grid, the art grid; then the art image
-    st.target_bytes = (uint64_t)S.art_w * S.art_h * (4 * 12 + 12 + 4) + (uint64_t)S.bone_rows * SPLAT_MAX_BONES * 12 * 4;
+    st.target_bytes = (uint64_t)S.art_w * S.art_h * ((S.samples.w ? 4 * 12 : 0) + 12 + 4) + (uint64_t)S.bone_rows * SPLAT_MAX_BONES * 12 * 4;
     for (int i = 0; i < S.detail_n; i++)
         st.target_bytes += (uint64_t)S.details[i].target.w * S.details[i].target.h * 12;
     st.blended_drawn = S.blend_n;
@@ -2910,7 +3042,7 @@ Splat_Stats splat_stats(void) {
     st.blended_bytes = S.sorted_bytes;
     st.blended_sort_ms = S.sort_ms;
     if (post_enabled) {
-        st.target_bytes+=(uint64_t)S.art_w*S.art_h*60;
+        st.target_bytes+=(uint64_t)S.art_w*S.art_h*(S.samples.w ? 60 : 12);
         for(int i=0;i<S.detail_n;i++) st.target_bytes+=(uint64_t)S.details[i].target.w*S.details[i].target.h*12;
         for(int i=0;i<2;i++) st.target_bytes+=(uint64_t)bloom_levels[i].width*bloom_levels[i].height*4;
     }

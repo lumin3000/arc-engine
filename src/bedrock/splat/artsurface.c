@@ -19,7 +19,7 @@ struct ArtSurface {
 static ArtSurface *surfaces;
 static size_t bytes;
 static bool object_codes;
-void artsurface_object_codes(bool enabled) { object_codes = enabled; }
+void artsurface_object_codes(bool enabled) { object_codes = enabled; splat_picture_changed(); }
 static sg_pipeline pipeline, cast_pipeline;
 static sg_shader shader;
 static fs_cutout_params_t cutouts;
@@ -36,6 +36,7 @@ static sg_view atlas_view;
 static sg_sampler atlas_sampler;
 void artsurface_atlas(const uint8_t *rgba, int size) {
     check(!atlas.id && rgba && size > 0, "atlas input");
+    splat_picture_changed();
     sg_image_desc desc={.width=size,.height=size,.pixel_format=SG_PIXELFORMAT_RGBA8,.label="surface-atlas"};
     desc.data.mip_levels[0]=(sg_range){rgba,(size_t)size*size*4};
     desc.num_mipmaps=1;
@@ -114,13 +115,15 @@ void artsurface_pose3(ArtSurface *s, float x, float y, float z, float heading, b
         s->posed = true;
         splat_static_changed();
     }
-    s->pose=(Splat_Vec4){{x,z,cosf(heading),sinf(heading)}};
+    const Splat_Vec4 pose={{x,z,cosf(heading),sinf(heading)}};
+    if (memcmp(&s->pose,&pose,sizeof pose) || s->elevation!=y || s->shown!=shown) splat_picture_changed();
+    s->pose=pose;
     s->elevation=y;
     s->shown=shown;
 }
 void artsurface_destroy(ArtSurface *s) {
     if(!s) return;
-    if (!s->posed) splat_static_changed();
+    if (s->posed) splat_picture_changed(); else splat_static_changed();
     if(s->previous) s->previous->next=s->next; else surfaces=s->next;
     if(s->next) s->next->previous=s->previous;
     sg_destroy_buffer(s->geometry);

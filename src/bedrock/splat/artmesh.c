@@ -9,13 +9,14 @@
 
 struct Artmesh_Batch {
     sg_buffer geometry, instances;
+    Artmesh_Instance *rows; // as last uploaded
     int vertices, count, capacity;
     struct Artmesh_Batch *next;
 };
 static Artmesh_Batch *batches;
 static int visible_batches;
 static bool object_codes;
-void artmesh_object_codes(bool enabled) { object_codes = enabled; }
+void artmesh_object_codes(bool enabled) { object_codes = enabled; splat_picture_changed(); }
 static sg_shader shader;
 static sg_pipeline pipeline, cast_pipeline;
 static fs_cutout_params_t cutouts;
@@ -30,6 +31,7 @@ static sg_image albedo;
 static sg_view albedo_view;
 static sg_sampler albedo_sampler;
 void artmesh_albedo(const uint8_t *rgba, int width, int height) {
+    splat_picture_changed();
     if (albedo_view.id) sg_destroy_view(albedo_view);
     if (albedo.id) sg_destroy_image(albedo);
     albedo = sg_make_image(&(sg_image_desc){.width=width,.height=height,.pixel_format=SG_PIXELFORMAT_RGBA8,
@@ -114,14 +116,21 @@ void artmesh_instances(Artmesh_Batch *b, const Artmesh_Instance *rows, int count
         const uint8_t code = rows[i].swatch[0][3];
         if (code != 255 && code > 126) fail("instance object code outside 0..126");
     }
+    if (count == b->count && (!count || !memcmp(b->rows, rows, (size_t)count * sizeof *rows))) return;
+    splat_picture_changed();
     if (count > b->capacity) {
         if (b->instances.id) sg_destroy_buffer(b->instances);
         b->capacity = count;
+        b->rows = realloc(b->rows, (size_t)count * sizeof *rows);
+        if (!b->rows) fail("out of memory");
         b->instances = sg_make_buffer(&(sg_buffer_desc){
             .size = (size_t)count * sizeof *rows, .usage.stream_update = true, .label = "artmesh-transforms"});
         if (sg_query_buffer_state(b->instances) != SG_RESOURCESTATE_VALID) fail("instance allocation failed");
     }
-    if (count) sg_update_buffer(b->instances, &(sg_range){rows, (size_t)count * sizeof *rows});
+    if (count) {
+        memcpy(b->rows, rows, (size_t)count * sizeof *rows);
+        sg_update_buffer(b->instances, &(sg_range){rows, (size_t)count * sizeof *rows});
+    }
     visible_batches += (count > 0) - (b->count > 0);
     b->count = count;
 }
@@ -133,6 +142,8 @@ void artmesh_destroy(Artmesh_Batch *b) {
     sg_destroy_buffer(b->geometry);
     if (b->instances.id) sg_destroy_buffer(b->instances);
     visible_batches -= b->count > 0;
+    if (b->count) splat_picture_changed();
+    free(b->rows);
     free(b);
     if (!batches) {
         sg_destroy_pipeline(pipeline); sg_destroy_shader(shader);
