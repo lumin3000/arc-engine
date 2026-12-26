@@ -404,14 +404,8 @@ if (typeof RealTime !== 'undefined' && RealTime.setTickStateProvider) {
 }
 
 if (typeof TickClock !== 'undefined' && TickClock.setTickDataProvider) {
-    TickClock.setTickDataProvider(function() {
-        const tm = globalThis.EngineRefs?.tickManager;
-        if (!tm) return null;
-        return {
-            ticksAbsolute: tm.ticksAbsolute,
-            ticksSimulation: tm.ticksSimulation
-        };
-    });
+    // Read thousands of times a tick, so hand over the scheduler itself instead of a copy.
+    TickClock.setTickDataProvider(() => globalThis.EngineRefs?.tickManager ?? null);
 }
 
 if (typeof FrameStageCallbacks !== 'undefined' && typeof FrameStagePriority !== 'undefined') {
